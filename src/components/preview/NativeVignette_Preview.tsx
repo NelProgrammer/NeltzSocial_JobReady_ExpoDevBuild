@@ -3,7 +3,7 @@ import { View, StyleSheet, ScrollView, useWindowDimensions } from 'react-native'
 import { Surface, Text, Divider } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { ResumeData } from '../../types/resume';
-import { ResumeCompiler, CompiledResumeDocument } from '@jobready/core';
+import { compileResume, CompiledResumeDocument, compiledResumePlainText } from '@jobready/core';
 
 const A4_RATIO = 1.4142;
 const VIGNETTE_PADDING = 12;
@@ -50,15 +50,7 @@ const NativeVignette_Preview: React.FC<NativeVignetteProps> = ({ data, layout = 
 
     const glowColor = getGlowColor();
 
-    // Authoritative Core_TS Compilation: strict visibility, POPIA masking, zero ghost headers
-    const compilerConfig = {
-        config_type: (uiSettings?.isMain !== false) ? 'main' : 'targeted',
-        visibility_flags: uiSettings?.visibility_flags || uiSettings?.visibility || data?.visibility || {},
-        format_switches: uiSettings || {},
-        formattingSettings: uiSettings || {}
-    };
-
-    const doc: CompiledResumeDocument = ResumeCompiler.compile(data, compilerConfig);
+    const doc: CompiledResumeDocument = compileResume(data, uiSettings);
     const { header, summary, demographics = [], workExperience = [], education = {}, skills = { categories: [], displayFormat: 'bullet' }, languages = [], references = [], extraSections = [], density } = doc;
 
     const fullName = header.fullName || 'Job Applicant';
@@ -215,57 +207,11 @@ const NativeVignette_Preview: React.FC<NativeVignetteProps> = ({ data, layout = 
     };
 
     if (exportFormat === 'word_text') {
-        const tertiaryEdu = education.tertiary || [];
-
         return (
             <ScrollView accessible accessibilityLabel={accessibilitySummary} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
                 <View style={[styles.glowWrapper, glow && { borderColor: glowColor, borderWidth: 4, elevation: 15 }]}>
                     <Surface style={[styles.page, { width: pageWidth, minHeight: pageHeight, padding: pagePadding }]} elevation={4}>
-                        <Text style={styles.plainTextHeader}>{fullName}</Text>
-                        {contactElements.length > 0 && <Text style={styles.plainTextContact}>{contactElements.join(' | ')}</Text>}
-                        {addressText ? <Text style={styles.plainTextContact}>{addressText}</Text> : null}
-                        <Divider style={{ marginVertical: 10 }} />
-
-                        {summary && (
-                            <View style={[styles.section, { marginBottom: sectionMargin }]}>
-                                {renderSectionHeader('Executive Summary')}
-                                <Text style={styles.plainTextBody}>{summary}</Text>
-                            </View>
-                        )}
-                        
-                        {workExperience.length > 0 && (
-                            <View style={[styles.section, { marginBottom: sectionMargin }]}>
-                                {renderSectionHeader('Professional Experience')}
-                                {workExperience.map((job, idx) => (
-                                    <View key={`job-${idx}-${job.id || 'item'}`} style={styles.entry}>
-                                        <Text style={styles.plainTextBold}>{job.organization} | {job.role}</Text>
-                                        {job.period ? <Text style={styles.plainTextSub}>{job.period}</Text> : null}
-                                        {job.responsibilities && job.responsibilities.length > 0 ? (
-                                            <Text style={styles.plainTextBody}>{job.responsibilities.join('\n')}</Text>
-                                        ) : null}
-                                    </View>
-                                ))}
-                            </View>
-                        )}
-
-                        {(tertiaryEdu.length > 0 || education.highschool) && (
-                            <View style={[styles.section, { marginBottom: sectionMargin }]}>
-                                {renderSectionHeader('Education')}
-                                {tertiaryEdu.map((edu, idx) => (
-                                    <View key={`edu-${idx}-${edu.id || 'item'}`} style={styles.entry}>
-                                        <Text style={styles.plainTextBold}>{[edu.institution, edu.qualification].filter(Boolean).join(' | ')}</Text>
-                                        {edu.year ? <Text style={styles.plainTextSub}>{edu.year}</Text> : null}
-                                        {edu.keyModules?.length ? <Text style={styles.plainTextSub}>{edu.keyModules.map((mod) => `• ${mod}`).join('\n')}</Text> : null}
-                                    </View>
-                                ))}
-                                {education.highschool?.schoolName ? (
-                                    <View style={styles.entry}>
-                                        <Text style={styles.plainTextBold}>{education.highschool.schoolName}</Text>
-                                        {education.highschool.yearCompleted ? <Text style={styles.plainTextSub}>{education.highschool.yearCompleted}</Text> : null}
-                                    </View>
-                                ) : null}
-                            </View>
-                        )}
+                        <Text style={styles.plainTextBody}>{compiledResumePlainText(doc)}</Text>
                     </Surface>
                 </View>
             </ScrollView>
@@ -355,7 +301,7 @@ const NativeVignette_Preview: React.FC<NativeVignetteProps> = ({ data, layout = 
                     </View>
                 )}
 
-                {(education.tertiary?.length || education.highschool) ? (
+                {(education.tertiary?.some((edu) => edu.institution || edu.qualification) || (education.highschool && (education.highschool.schoolName || education.highschool.department || education.highschool.yearCompleted))) ? (
                     <View style={[styles.section, { marginBottom: sectionMargin }]}>
                         {renderSectionHeader('Education')}
                         {education.tertiary?.map((edu, idx) => {
@@ -385,16 +331,22 @@ const NativeVignette_Preview: React.FC<NativeVignetteProps> = ({ data, layout = 
                         {education.highschool && (education.highschool.schoolName || education.highschool.department || education.highschool.yearCompleted) ? (
                             <View style={styles.entry}>
                                 <View style={styles.entryHeader}>
-                                    <Text style={styles.entryTitle} numberOfLines={2}>{education.highschool.schoolName || education.highschool.department}</Text>
+                                    <Text style={styles.entryTitle} numberOfLines={2}>{education.highschool.schoolName || education.highschool.department || 'High School'}</Text>
                                     {education.highschool.yearCompleted ? <Text style={styles.entryDate}>{education.highschool.yearCompleted}</Text> : null}
                                 </View>
-                                <Text style={styles.entrySubTitle}>{[education.highschool.grade, education.highschool.stream ? `Stream: ${education.highschool.stream}` : ''].filter(Boolean).join(' · ') || 'High School'}</Text>
+                                <Text style={styles.entrySubTitle}>{[education.highschool.grade, education.highschool.stream ? `Stream: ${education.highschool.stream}` : ''].filter(Boolean).join(' · ')}</Text>
                             </View>
                         ) : null}
                     </View>
                 ) : null}
 
-                {(education.artisanal?.length || education.technicalCerts?.length || education.regulatoryCerts?.length || education.professionalCerts?.length || education.collections?.length) ? (
+                {(
+                    (education.artisanal || []).some((cert) => cert.trade) ||
+                    (education.technicalCerts || []).some((cert) => cert.name) ||
+                    (education.regulatoryCerts || []).some((cert) => cert.name) ||
+                    (education.professionalCerts || []).some((cert) => cert.name) ||
+                    (education.collections || []).some((col) => !/highschool|matric/i.test(String(col.key || col.title || '')) && (col.items || []).some((cert) => cert.name))
+                ) ? (
                     <View style={[styles.section, { marginBottom: sectionMargin }]}>
                         {renderSectionHeader('Certifications')}
                         {education.artisanal?.map((cert, idx) => (
@@ -433,7 +385,7 @@ const NativeVignette_Preview: React.FC<NativeVignetteProps> = ({ data, layout = 
                                 {cert.issuingBody ? <Text style={styles.entrySubTitle}>{cert.issuingBody}</Text> : null}
                             </View>
                         ))}
-                        {education.collections?.map((col, cidx) => (
+                        {education.collections?.filter((col) => !/highschool|matric/i.test(String(col.key || col.title || ''))).map((col, cidx) => (
                             <View key={`edu-col-${col.key || 'section'}-${cidx}`} style={styles.entry}>
                                 <Text style={[styles.entryTitle, { marginBottom: 4 }]}>{col.title}</Text>
                                 {col.formatApplied === 'comma' ? (

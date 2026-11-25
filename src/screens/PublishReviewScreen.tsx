@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AuthContext } from '../context/AuthContext';
 import { ResumeContext } from '../context/ResumeContext';
 import { Storage } from '../utils/storage';
+import { coreStore } from '../store/coreClient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import Vignette_PubRev from '../components/Vignette_PubRev';
 import { useThemeContext } from '../context/ThemeContext';
@@ -63,7 +64,8 @@ const PublishReviewScreen = ({ navigation }: { navigation: any }) => {
         if (!selectedMeta) return;
 
         // Fetch resume data snapshot
-        const resumeData = await Storage.loadResumeData(user.id, selectedResumeId);
+        const profileDoc = await coreStore.loadProfileDocument(user.id);
+        const resumeData = profileDoc?.career_data;
         if (!resumeData) {
             Alert.alert("Error", "Could not load selected resume data.");
             return;

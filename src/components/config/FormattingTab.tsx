@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { View, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { Text, Card, Switch, IconButton, Divider } from 'react-native-paper';
 import { ThemedDropdown as Dropdown } from '../common/ThemedDropdown';
-import { ResumeCompiler, isMetaKey } from '@jobready/core';
+import { compileResume, isMetaKey, careerForFormatting } from '@jobready/core';
 
 interface FormattingTabProps {
   uiSettings: any;
@@ -48,7 +48,11 @@ export const FormattingTab: React.FC<FormattingTabProps> = ({
   const inferredFlags = useMemo(() => {
     if (!resumeData) return [];
     try {
-      const doc = ResumeCompiler.compile(resumeData, {
+      const visibleCareer = careerForFormatting(resumeData, {
+        visibility_flags: uiSettings?.visibility_flags || uiSettings?.visibility || {},
+        format_switches: uiSettings || {}
+      });
+      const doc = compileResume(visibleCareer, {
         config_type: 'main',
         visibility_flags: {},
         format_switches: uiSettings || {}

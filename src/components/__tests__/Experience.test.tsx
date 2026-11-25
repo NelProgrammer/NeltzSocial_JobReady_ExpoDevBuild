@@ -11,9 +11,9 @@ export interface WorkExperience {
     Department?: string;
     "Start Date": string;
     "End Date": string;
-    "Key Responsibilities": SubExperienceItem[] | string;
-    "Achievements"?: SubExperienceItem[] | string;
-    "Systems Used"?: SubExperienceItem[] | string;
+    "Key Responsibilities": SubExperienceItem[];
+    "Achievements"?: SubExperienceItem[];
+    "Systems Used"?: SubExperienceItem[];
     "Reason for Leaving"?: string;
 }
 
@@ -22,15 +22,14 @@ describe('Experience Sub-List Data Normalization Logic Tests', () => {
 
     const getSubList = (exp: WorkExperience, field: SubField, prefix: string): SubExperienceItem[] => {
         const raw = exp[field];
-        if (Array.isArray(raw)) return raw as SubExperienceItem[];
-        if (typeof raw === 'string' && raw.trim().length > 0) {
-            return raw.split('\n').filter(line => line.trim().length > 0).map((line, idx) => ({
-                id: `${prefix}_${exp.id || 'exp'}_${idx}`,
-                text: line.replace(/^-\s*/, '').trim(),
-                name: line.replace(/^-\s*/, '').trim()
-            }));
-        }
-        return [];
+        if (Array.isArray(raw)) return raw.filter((item) => item && typeof item === 'object') as SubExperienceItem[];
+        if (typeof raw !== 'string') return [];
+        return raw.split(/\n+/).map((line) => line.replace(/^[-•*]\s*/, '').trim()).filter(Boolean).map((text, idx) => ({
+            id: `${prefix}_${idx}`,
+            text,
+            name: text,
+            visible: true
+        }));
     };
 
     test('normalizes multi-item responsibility array', () => {
@@ -52,20 +51,18 @@ describe('Experience Sub-List Data Normalization Logic Tests', () => {
         expect(list[1].text).toBe('Optimized PostgreSQL indexing');
     });
 
-    test('parses legacy string multiline responsibilities into structured SubExperienceItems', () => {
-        const job: WorkExperience = {
+    test('a newline string becomes one responsibility object per line', () => {
+        const job = {
             id: 'exp_102',
             Organization: 'Legacy Corp',
             Role: 'Developer',
             "Start Date": '2020',
             "End Date": '2022',
             "Key Responsibilities": "- Led sprint planning\n- Code reviews and mentoring"
-        };
+        } as unknown as WorkExperience;
 
         const list = getSubList(job, 'Key Responsibilities', 'resp');
-        expect(list.length).toBe(2);
-        expect(list[0].text).toBe('Led sprint planning');
-        expect(list[1].text).toBe('Code reviews and mentoring');
+        expect(list.map((item) => item.text)).toEqual(['Led sprint planning', 'Code reviews and mentoring']);
     });
 
     test('shows plain string array items in the editor list so preview cannot hide them', () => {

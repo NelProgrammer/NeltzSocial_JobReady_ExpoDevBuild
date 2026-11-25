@@ -33,6 +33,7 @@ const ExportActionModal = ({
     if (!visible || !fileUri) return null;
 
     const getMimeType = () => {
+        if (exportFormat === 'career_json') return 'application/json';
         if (exportFormat === 'pdf') return 'application/pdf';
         if (exportFormat === 'word_text') return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
         return 'application/msword';

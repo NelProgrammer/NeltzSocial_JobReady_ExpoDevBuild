@@ -7,6 +7,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ResumeContext, ResumeProvider, buildEmptyResumeTemplate } from '../src/context/ResumeContext';
 import { AuthContext } from '../src/context/AuthContext';
 import { Storage } from '../src/utils/storage';
+import { coreStore } from '../src/store/coreClient';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -17,12 +18,14 @@ jest.mock('expo-constants', () => ({
 }));
 
 jest.mock('@react-native-community/netinfo', () => ({
-  fetch: jest.fn().mockResolvedValue({ isConnected: false })
+  fetch: jest.fn().mockResolvedValue({ isConnected: false }),
+  addEventListener: jest.fn(() => jest.fn())
 }));
 
 describe('ResumeContext Offline Autonomy & Career Data Integration Tests', () => {
   beforeEach(async () => {
     await AsyncStorage.clear();
+    coreStore.resetCache();
     jest.clearAllMocks();
   });
 
@@ -45,8 +48,8 @@ describe('ResumeContext Offline Autonomy & Career Data Integration Tests', () =>
     expect(tpl["professional summary"]).toBe('');
 
     // 3. Education
-    expect(tpl.education.highschool['Subjects Stream']).toBe('General');
-    expect(tpl.education.highschool['Highest Grade Passed']).toBe('Grade 12 / Matric');
+    expect(tpl.education.highschool['Subjects Stream']).toBe('');
+    expect(tpl.education.highschool['Highest Grade Passed']).toBe('');
     expect(tpl.education.tertiary.length).toBeGreaterThan(0);
     expect(tpl.education.tertiary[0].Completed).toBe(false);
     expect(Array.isArray(tpl.education.tertiary[0]['Key Modules'])).toBe(true);
@@ -88,16 +91,13 @@ describe('ResumeContext Offline Autonomy & Career Data Integration Tests', () =>
 
     // Check that Master Resume was auto-created and populated
     expect(contextHandle.meta.length).toBe(1);
-    expect(contextHandle.meta[0].name).toBe('My Master Resume');
+    expect(contextHandle.meta[0].name).toBe('Main Resume');
     expect(contextHandle.activeResumeId).toBe(contextHandle.meta[0].id);
     expect(contextHandle.resumeData['personal details'].contact.Email).toBe('local@device.test');
 
-    // Check that it is committed to local storage
-    const savedMeta = await Storage.loadMeta(mockUser.id);
-    expect(savedMeta.length).toBe(1);
-    const savedData = await Storage.loadResumeData(mockUser.id, savedMeta[0].id);
-    expect(savedData).not.toBeNull();
-    expect(savedData['personal details'].demographics.MaritalStatus).toBe('Single');
+    const savedDoc = await coreStore.loadProfileDocument(mockUser.id);
+    expect(savedDoc.career_data).not.toBeNull();
+    expect(savedDoc.career_data['personal details'].demographics.MaritalStatus).toBe('Single');
   });
 
   test('updateResumeData updates local storage and ensures all items have IDs and timestamps', async () => {

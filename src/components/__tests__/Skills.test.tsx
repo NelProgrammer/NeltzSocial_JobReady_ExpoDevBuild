@@ -6,26 +6,25 @@ export interface SkillItem {
 }
 
 export interface ResumeSkills {
-    Tech?: SkillItem[] | string;
-    Soft?: SkillItem[] | string;
-    Certifications?: SkillItem[] | string;
-    NonAcadCerts?: SkillItem[] | string;
-    SystemsUsed?: SkillItem[] | string;
+    Tech?: SkillItem[];
+    Soft?: SkillItem[];
+    Certifications?: SkillItem[];
+    NonAcadCerts?: SkillItem[];
+    SystemsUsed?: SkillItem[];
 }
 
 // Pure logic unit test suite for Skills data normalization & state transformations
 describe('Skills Data Normalization Unit & Integration Logic Tests', () => {
     const getSkillItems = (skills: ResumeSkills, field: keyof ResumeSkills): SkillItem[] => {
         const raw = skills[field];
-        if (Array.isArray(raw)) return raw as SkillItem[];
-        if (typeof raw === 'string' && raw.trim().length > 0) {
-            return raw.split('\n').filter(line => line.trim().length > 0).map((line, idx) => ({
-                id: `sk_${String(field).toLowerCase()}_${idx}`,
-                name: line.replace(/^-\s*/, '').trim(),
-                proficiency: 'Intermediate'
-            }));
-        }
-        return [];
+        if (Array.isArray(raw)) return raw.filter((item) => item && typeof item === 'object') as SkillItem[];
+        if (typeof raw !== 'string') return [];
+        return raw.split(/[\n,]+/).map((line) => line.replace(/^[-•*]\s*/, '').trim()).filter(Boolean).map((name, idx) => ({
+            id: `sk_${String(field).toLowerCase()}_${idx}`,
+            name,
+            text: name,
+            visible: true
+        }));
     };
 
     test('normalizes multi-item array skills directly', () => {
@@ -41,19 +40,19 @@ describe('Skills Data Normalization Unit & Integration Logic Tests', () => {
         expect(items[1].name).toBe('Python FastAPI');
     });
 
-    test('parses legacy string bullet list skills into structured SkillItems', () => {
-        const skills: ResumeSkills = {
+    test('a newline string becomes one skill object per line', () => {
+        const skills = {
             Soft: '- Leadership\n- Team Management\n- Conflict Resolution'
-        };
-        const items = getSkillItems(skills, 'Soft');
-        expect(items.length).toBe(3);
-        expect(items[0].name).toBe('Leadership');
-        expect(items[1].name).toBe('Team Management');
-        expect(items[2].name).toBe('Conflict Resolution');
+        } as unknown as ResumeSkills;
+        expect(getSkillItems(skills, 'Soft').map((item) => item.name)).toEqual([
+            'Leadership',
+            'Team Management',
+            'Conflict Resolution'
+        ]);
     });
 
     test('returns empty array when field is undefined or empty string', () => {
-        const skills: ResumeSkills = { Tech: '' };
+        const skills = { Tech: '' } as unknown as ResumeSkills;
         expect(getSkillItems(skills, 'Tech')).toEqual([]);
     });
 

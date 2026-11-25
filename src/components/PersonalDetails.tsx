@@ -9,6 +9,7 @@ import { AuthContext } from '../context/AuthContext';
 import { useThemeContext } from '../context/ThemeContext';
 import { CompositeAddressItem } from '../types/resume';
 import { getPlacesByPostalCode, searchPlaces, searchBySuburb, searchByCity, SAPlace } from '../utils/postalCodeLookup';
+import { STREET_ADDRESS_FIELDS } from '@jobready/core';
 import languagesData from '../../assets/data/languages.json';
 
 interface PersonalDetailsProps {
@@ -601,31 +602,20 @@ const PersonalDetails: React.FC<PersonalDetailsProps> = ({ isEditMode = true }) 
                                             {/* Street Fields for Houses, Flats, Townhouses, Offices */}
                                             {addr.addressType !== 'Rural / Village' && addr.addressType !== 'Informal Settlement' && addr.addressType !== 'Farm' && addr.addressType !== 'Postal' && (
                                                 <>
-                                                    <TextInput
-                                                        label="Street Number (e.g. 45)"
-                                                        value={addr.streetNumber || ''}
-                                                        onChangeText={(text) => updateAddressItem(index, 'streetNumber', text)}
-                                                        style={styles.input}
-                                                        editable={isEditMode}
-                                                    />
-                                                    <TextInput
-                                                        label="Street Name (e.g. Main Road)"
-                                                        value={addr.streetName || addr.streetAddress || ''}
-                                                        onChangeText={(text) => {
-                                                            updateAddressItem(index, 'streetName', text);
-                                                            updateAddressItem(index, 'streetAddress', text);
-                                                        }}
-                                                        style={styles.input}
-                                                        editable={isEditMode}
-                                                    />
-                                                    {/* Stand Number strictly below Street Name */}
-                                                    <TextInput
-                                                        label="Stand / Erf Number (Optional - Below Street Name)"
-                                                        value={addr.standNumber || ''}
-                                                        onChangeText={(text) => updateAddressItem(index, 'standNumber', text)}
-                                                        style={styles.input}
-                                                        editable={isEditMode}
-                                                    />
+                                                    {STREET_ADDRESS_FIELDS.map((field) => (
+                                                        <TextInput
+                                                            key={field.id}
+                                                            label={field.hint ? `${field.label} (${field.hint})` : field.label}
+                                                            value={field.id === 'streetName' ? (addr.streetName || addr.streetAddress || '') : (addr[field.id] || '')}
+                                                            onChangeText={(text) => {
+                                                                updateAddressItem(index, field.id, text);
+                                                                if (field.id === 'streetName') updateAddressItem(index, 'streetAddress', text);
+                                                            }}
+                                                            placeholder={field.placeholder}
+                                                            style={styles.input}
+                                                            editable={isEditMode}
+                                                        />
+                                                    ))}
                                                     <TextInput
                                                         label="Suburb / Township"
                                                         value={addr.suburbOrTownship || addr.suburbOrVillage || ''}

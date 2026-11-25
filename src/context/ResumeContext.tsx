@@ -7,6 +7,8 @@ import Constants from 'expo-constants';
 import NetInfo from '@react-native-community/netinfo';
 import { Storage } from '../utils/storage';
 import { AuthContext } from './AuthContext';
+import { coreStore, createExpoCoordinator } from '../store/coreClient';
+import { configurationsFromDocument, profileMaySync, sessionFromProfile } from '@jobready/core';
 
 // Dynamic backend URL is resolved from AuthContext
 
@@ -77,8 +79,8 @@ export const buildEmptyResumeTemplate = (resumeId, userEmail = "") => {
             highschool: { 
                 "Province Department": "", 
                 "Year Completed": "", 
-                "Highest Grade Passed": "Grade 12 / Matric",
-                "Subjects Stream": "General",
+                "Highest Grade Passed": "",
+                "Subjects Stream": "",
                 visible: true 
             }, 
             tertiary: [
@@ -96,6 +98,9 @@ export const buildEmptyResumeTemplate = (resumeId, userEmail = "") => {
                 }
             ],
             professionalCertifications: [],
+            itCertifications: [],
+            artisanalCertifications: [],
+            shortCourses: [],
             technicalCertifications: [],
             regulatoryCertifications: []
         },
@@ -462,50 +467,29 @@ export const ResumeProvider = ({ children }) => {
             }
 
             setLoading(true);
-            const storedMeta = await Storage.loadMeta(user.id);
-            
-            if (storedMeta && storedMeta.length > 0) {
-                setMeta(storedMeta);
-                // Determine active index
-                const activeId = storedMeta[0].id;
-                setActiveResumeId(activeId);
-                const data = await Storage.loadResumeData(user.id, activeId);
-                if (data) {
-                    setResumeData(ensureItemTimestamps(data));
-                } else {
-                    const fallbackData = buildEmptyResumeTemplate(activeId, user.email);
-                    await Storage.saveResumeData(user.id, activeId, fallbackData);
-                    setResumeData(fallbackData);
-                }
-                const settings = await Storage.loadUiSettings(user.id, activeId);
-                if (settings) {
-                    setUiSettings(settings);
-                } else {
-                    setUiSettings({ ...DEFAULT_UI_SETTINGS, lastModified: Date.now() });
-                }
-            } else {
-                // AUTO-INITIALIZE FOR OFFLINE FIRST-RUN (All profiles: guest, local, online)
-                const initialId = `res_${Date.now()}`;
-                const initialMetaItem = { id: initialId, name: "My Master Resume", lastModified: Date.now() };
-                const initialData = buildEmptyResumeTemplate(initialId, user.email);
-                const newMeta = [initialMetaItem];
-
-                await Storage.saveMeta(user.id, newMeta);
-                await Storage.saveResumeData(user.id, initialId, initialData);
-                await Storage.saveUiSettings(user.id, initialId, { ...DEFAULT_UI_SETTINGS, lastModified: Date.now() });
-
-                setMeta(newMeta);
-                setActiveResumeId(initialId);
-                setResumeData(initialData);
-                setUiSettings({ ...DEFAULT_UI_SETTINGS, lastModified: Date.now() });
+            await coreStore.whenReady();
+            await coreStore.setActiveProfile(user.id);
+            let doc = await coreStore.loadProfileDocument(user.id);
+            const pd = doc.career_data['personal details'] || {};
+            if (user.email && !pd.contact?.Email) {
+                doc.career_data = {
+                    ...doc.career_data,
+                    'personal details': {
+                        ...pd,
+                        contact: { ...(pd.contact || {}), Email: user.email }
+                    }
+                };
+                doc = await coreStore.saveProfileDocument(user.id, doc);
             }
-            
+            const configs = configurationsFromDocument(doc);
+            setMeta(configs.map((c) => ({ id: c.id, name: c.name, lastModified: doc.updatedAtMs })));
+            setActiveResumeId(configs[0]?.id || 'main_config');
+            setResumeData(ensureItemTimestamps(doc.career_data));
+            const fmt = doc.resumes.resume_main.resume_PrintFormatting || {};
+            setUiSettings({ ...DEFAULT_UI_SETTINGS, ...fmt, lastModified: doc.updatedAtMs });
             setLoading(false);
-
-            // Execute cloud sync in background if active session has accessToken
-            if (user.accessToken) {
-                syncResumes(user.id, user.accessToken);
-                syncUiSettings(user.id, user.accessToken);
+            if (profileMaySync(sessionFromProfile(user))) {
+                void createExpoCoordinator(() => user).flushProfile(user.id);
             }
         };
         loadInitialData();
@@ -514,23 +498,23 @@ export const ResumeProvider = ({ children }) => {
     // Create New Resume
     const createResume = async (name = "New Resume") => {
         if (!user) return null;
-        const id = `res_${Date.now()}`;
-        const newMetaItem = { id, name, lastModified: Date.now() };
-        const initialData = buildEmptyResumeTemplate(id, user.email);
-
-        const updatedMeta = [...meta, newMetaItem];
-        setMeta(updatedMeta);
-        await Storage.saveMeta(user.id, updatedMeta);
-        await Storage.saveResumeData(user.id, id, initialData);
-        await Storage.saveUiSettings(user.id, id, { ...DEFAULT_UI_SETTINGS, lastModified: Date.now() });
-
+        const id = `res_tag_${Date.now()}`;
+        const doc = await coreStore.loadProfileDocument(user.id);
+        doc.resumes.resume_targets.push({
+            resume_id: id,
+            resume_data: {
+                resume_Name: name,
+                resume_PopiaFieldMasks: { identity_Number: true, street_Number: true, street_Name: true },
+                resume_PrintVisibility: {},
+                resume_PrintFormatting: { ...DEFAULT_UI_SETTINGS }
+            }
+        });
+        const saved = await coreStore.saveProfileDocument(user.id, doc);
+        setMeta(configurationsFromDocument(saved).map((c) => ({ id: c.id, name: c.name, lastModified: saved.updatedAtMs })));
         await switchResume(id);
-
-        if (user.accessToken) {
-            syncResumes(user.id, user.accessToken);
-            syncUiSettings(user.id, user.accessToken);
+        if (profileMaySync(sessionFromProfile(user))) {
+            void createExpoCoordinator(() => user).flushProfile(user.id);
         }
-
         return id;
     };
 
@@ -538,21 +522,13 @@ export const ResumeProvider = ({ children }) => {
     const switchResume = async (id) => {
         if (!user) return;
         setActiveResumeId(id);
-        const data = await Storage.loadResumeData(user.id, id);
-        if (data) {
-            setResumeData(ensureItemTimestamps(data));
-        } else {
-            console.warn(`No data found for resume ID: ${id}, initializing template`);
-            const fallbackData = buildEmptyResumeTemplate(id, user.email);
-            await Storage.saveResumeData(user.id, id, fallbackData);
-            setResumeData(fallbackData);
-        }
-        const settings = await Storage.loadUiSettings(user.id, id);
-        if (settings) {
-            setUiSettings(settings);
-        } else {
-            setUiSettings({ ...DEFAULT_UI_SETTINGS, lastModified: Date.now() });
-        }
+        const doc = await coreStore.loadProfileDocument(user.id);
+        setResumeData(ensureItemTimestamps(doc.career_data));
+        const target = doc.resumes.resume_targets.find((t) => t.resume_id === id);
+        const fmt = id === 'main_config' || !target
+            ? doc.resumes.resume_main.resume_PrintFormatting
+            : target.resume_data.resume_PrintFormatting;
+        setUiSettings({ ...DEFAULT_UI_SETTINGS, ...(fmt || {}), lastModified: doc.updatedAtMs });
     };
 
     // Update UI Settings (Auto-Save)
@@ -561,10 +537,16 @@ export const ResumeProvider = ({ children }) => {
         const timestamp = Date.now();
         const settingsToSave = { ...newSettings, lastModified: timestamp };
         setUiSettings(settingsToSave);
-        await Storage.saveUiSettings(user.id, activeResumeId, settingsToSave);
-
-        if (user.accessToken) {
-            syncUiSettings(user.id, user.accessToken);
+        const doc = await coreStore.loadProfileDocument(user.id);
+        if (activeResumeId === 'main_config') {
+            doc.resumes.resume_main.resume_PrintFormatting = { ...doc.resumes.resume_main.resume_PrintFormatting, ...settingsToSave };
+        } else {
+            const target = doc.resumes.resume_targets.find((t) => t.resume_id === activeResumeId);
+            if (target) target.resume_data.resume_PrintFormatting = { ...target.resume_data.resume_PrintFormatting, ...settingsToSave };
+        }
+        await coreStore.saveProfileDocument(user.id, doc);
+        if (profileMaySync(sessionFromProfile(user))) {
+            void createExpoCoordinator(() => user).flushProfile(user.id);
         }
     };
 
@@ -659,14 +641,11 @@ export const ResumeProvider = ({ children }) => {
         });
 
         setResumeData(stampedData);
-        await Storage.saveResumeData(user.id, activeResumeId, stampedData);
-        
-        const updatedMeta = meta.map(m => m.id === activeResumeId ? { ...m, lastModified: timestamp } : m);
-        setMeta(updatedMeta);
-        await Storage.saveMeta(user.id, updatedMeta);
-
-        if (user.accessToken) {
-            syncResumes(user.id, user.accessToken);
+        const current = await coreStore.loadProfileDocument(user.id);
+        const doc = await coreStore.saveProfileDocument(user.id, { ...current, career_data: stampedData });
+        setMeta(configurationsFromDocument(doc).map((c) => ({ id: c.id, name: c.name, lastModified: timestamp })));
+        if (profileMaySync(sessionFromProfile(user))) {
+            void createExpoCoordinator(() => user).flushProfile(user.id);
         }
     };
 
@@ -691,13 +670,16 @@ export const ResumeProvider = ({ children }) => {
     // Rename Resume
     const renameResume = async (id, newName) => {
         if (!user) return;
-        const timestamp = Date.now();
-        const updatedMeta = meta.map(m => m.id === id ? { ...m, name: newName, lastModified: timestamp } : m);
-        setMeta(updatedMeta);
-        await Storage.saveMeta(user.id, updatedMeta);
-
-        if (user.accessToken) {
-            syncResumes(user.id, user.accessToken);
+        const doc = await coreStore.loadProfileDocument(user.id);
+        if (id === 'main_config') doc.resumes.resume_main.resume_Name = newName;
+        else {
+            const target = doc.resumes.resume_targets.find((t) => t.resume_id === id);
+            if (target) target.resume_data.resume_Name = newName;
+        }
+        const saved = await coreStore.saveProfileDocument(user.id, doc);
+        setMeta(configurationsFromDocument(saved).map((c) => ({ id: c.id, name: c.name, lastModified: saved.updatedAtMs })));
+        if (profileMaySync(sessionFromProfile(user))) {
+            void createExpoCoordinator(() => user).flushProfile(user.id);
         }
     };
 
@@ -705,46 +687,36 @@ export const ResumeProvider = ({ children }) => {
     const duplicateResume = async (id) => {
         if (!user) return null;
         
-        const existingMeta = meta.find(m => m.id === id);
-        if (!existingMeta) return null;
-
-        const sourceData = await Storage.loadResumeData(user.id, id);
-        if (!sourceData) return null;
-
-        const newId = `res_${Date.now()}`;
-        const newName = `${existingMeta.name} - Copy`;
-        const clonedData = JSON.parse(JSON.stringify(sourceData));
-        
-        const newMetaItem = { id: newId, name: newName, lastModified: Date.now() };
-        const updatedMeta = [...meta, newMetaItem];
-        setMeta(updatedMeta);
-        
-        await Storage.saveMeta(user.id, updatedMeta);
-        await Storage.saveResumeData(user.id, newId, clonedData);
-        
+        const doc = await coreStore.loadProfileDocument(user.id);
+        const source = id === 'main_config'
+            ? doc.resumes.resume_main
+            : doc.resumes.resume_targets.find((t) => t.resume_id === id)?.resume_data;
+        if (!source) return null;
+        const newId = `res_tag_${Date.now()}`;
+        doc.resumes.resume_targets.push({
+            resume_id: newId,
+            resume_data: { ...JSON.parse(JSON.stringify(source)), resume_Name: `${source.resume_Name} - Copy` }
+        });
+        const saved = await coreStore.saveProfileDocument(user.id, doc);
+        setMeta(configurationsFromDocument(saved).map((c) => ({ id: c.id, name: c.name, lastModified: saved.updatedAtMs })));
         await switchResume(newId);
-
-        if (user.accessToken) {
-            syncResumes(user.id, user.accessToken);
+        if (profileMaySync(sessionFromProfile(user))) {
+            void createExpoCoordinator(() => user).flushProfile(user.id);
         }
-
         return newId;
     };
 
     // Delete Resume
     const deleteResume = async (id) => {
         if (!user) return;
-        const updatedMeta = meta.filter(m => m.id !== id);
-        setMeta(updatedMeta);
-        await Storage.saveMeta(user.id, updatedMeta);
-        await Storage.deleteResumeData(user.id, id);
-
+        if (id === 'main_config') return;
+        const doc = await coreStore.loadProfileDocument(user.id);
+        doc.resumes.resume_targets = doc.resumes.resume_targets.filter((t) => t.resume_id !== id);
+        const saved = await coreStore.saveProfileDocument(user.id, doc);
+        const nextMeta = configurationsFromDocument(saved).map((c) => ({ id: c.id, name: c.name, lastModified: saved.updatedAtMs }));
+        setMeta(nextMeta);
         if (activeResumeId === id) {
-            setResumeData(null);
-            setActiveResumeId(null);
-            if (updatedMeta.length > 0) {
-                await switchResume(updatedMeta[0].id);
-            }
+            await switchResume('main_config');
         }
 
         // Delete is handled locally; in a full sync it would flag delete. 

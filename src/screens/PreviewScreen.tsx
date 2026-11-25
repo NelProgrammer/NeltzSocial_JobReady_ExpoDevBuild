@@ -3,7 +3,6 @@ import React, { useContext, useState, useEffect } from 'react';
 import { View, StyleSheet, Alert, ScrollView, TouchableOpacity } from 'react-native';
 import { Button, Appbar, Text, Card, Portal, Modal, Switch } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import * as Print from 'expo-print';
 import { shareAsync } from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
 import { WebView } from 'react-native-webview';
@@ -14,7 +13,8 @@ import { VIGNETTE_CSS } from '../constants/VignetteStyles';
 import SmartPreviewer from '../components/preview/SmartPreviewer';
 import ExportActionModal from '../components/export/ExportActionModal';
 import { generateExportFileName } from '../services/ExportEngineService';
-import { ResumeCompiler, CompiledResumeDocument, extractListLines } from '@jobready/core';
+import { compileResume, CompiledResumeDocument, compiledResumePlainText } from '@jobready/core';
+import { printResume } from '../platform/printResume';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Device from 'expo-device';
 
@@ -36,6 +36,7 @@ const PreviewScreen = ({ navigation }) => {
     const [exportModalVisible, setExportModalVisible] = useState(false);
     const [exportedFileUri, setExportedFileUri] = useState(null);
     const [exportedFileName, setExportedFileName] = useState('');
+    const [modalFormat, setModalFormat] = useState('pdf');
 
     const insets = useSafeAreaInsets();
 
@@ -58,15 +59,7 @@ const PreviewScreen = ({ navigation }) => {
 
         const Layout = uiSettings?.Layout || uiSettings?.["Document Settings"]?.Layout || 'professional';
 
-        // Authoritative Core_TS Compilation: strict visibility, POPIA masking, zero ghost headers
-        const compilerConfig = {
-            config_type: (uiSettings?.isMain !== false) ? 'main' : 'targeted',
-            visibility_flags: uiSettings?.visibility_flags || uiSettings?.visibility || resumeData?.visibility || {},
-            format_switches: uiSettings || {},
-            formattingSettings: uiSettings || {}
-        };
-
-        const doc: CompiledResumeDocument = ResumeCompiler.compile(resumeData, compilerConfig);
+        const doc: CompiledResumeDocument = compileResume(resumeData, uiSettings);
         const { header, summary, demographics = [], workExperience = [], education = {}, skills = { categories: [], displayFormat: 'bullet' }, languages = [], references = [], extraSections = [] } = doc;
 
         const fullName = header.fullName || 'Job Applicant';
@@ -191,13 +184,18 @@ const PreviewScreen = ({ navigation }) => {
             `).join('')}
         ` : '';
 
-        const hasSchooling = !!(education.tertiary?.length || education.highschool);
-        const hasCertifications = !!(education.artisanal?.length || education.technicalCerts?.length || education.regulatoryCerts?.length || education.professionalCerts?.length || education.collections?.length);
+        const hasSchool = !!(education.highschool && (education.highschool.schoolName || education.highschool.department || education.highschool.yearCompleted));
+        const schooling = (education.tertiary || []).filter((edu) => edu.institution || edu.qualification);
+        const hasSchooling = schooling.length > 0 || hasSchool;
+        const certLists = [education.artisanal, education.technicalCerts, education.regulatoryCerts, education.professionalCerts];
+        const hasNamedCert = certLists.some((list) => (list || []).some((cert) => String(cert.trade || cert.name || '').trim()));
+        const hasNamedCollection = (education.collections || []).some((col) => (col.items || []).some((cert) => String(cert.name || '').trim()) && !/highschool|matric/i.test(String(col.key || col.title || '')));
+        const hasCertifications = hasNamedCert || hasNamedCollection;
         const institutionFirst = (uiSettings?.EduOrder || 'institutionFirst') !== 'qualificationFirst';
         const eduHtml = `
             ${hasSchooling ? `
             ${sectionHeader('Education')}
-            ${(education.tertiary || []).map(edu => {
+            ${(schooling.length ? schooling : []).map(edu => {
                 const title = institutionFirst ? (edu.institution || edu.qualification) : (edu.qualification || edu.institution);
                 const sub = institutionFirst
                     ? [edu.qualification, edu.nqfLevel ? `NQF ${edu.nqfLevel}` : ''].filter(Boolean).join(' · ')
@@ -213,13 +211,13 @@ const PreviewScreen = ({ navigation }) => {
                     ${edu.keyModules && edu.keyModules.length ? `<ul style="margin: 4px 0 0 18px; padding: 0;">${edu.keyModules.map((mod) => `<li>${mod}</li>`).join('')}</ul>` : ''}
                 </div>`;
             }).join('')}
-            ${education.highschool && (education.highschool.schoolName || education.highschool.department) ? `
+            ${hasSchool ? `
                 <div class="edu-item" style="margin-bottom: 15px;">
                     <div class="job-header" style="display: flex; justify-content: space-between; font-weight: bold; margin-bottom: 3px;">
-                        <span>${education.highschool.schoolName || education.highschool.department}</span>
+                        <span>${education.highschool.schoolName || education.highschool.department || 'High School'}</span>
                         <span>${education.highschool.yearCompleted || ''}</span>
                     </div>
-                    <div>${[education.highschool.grade, education.highschool.stream ? `Stream: ${education.highschool.stream}` : ''].filter(Boolean).join(' · ') || 'High School'}</div>
+                    <div>${[education.highschool.grade, education.highschool.stream ? `Stream: ${education.highschool.stream}` : ''].filter(Boolean).join(' · ')}</div>
                 </div>
             ` : ''}
             ` : ''}
@@ -261,7 +259,7 @@ const PreviewScreen = ({ navigation }) => {
                     <div style="font-size: 13px; color: #555;">${cert.issuingBody || ''}</div>
                 </div>
             `).join('')}
-            ${(education.collections || []).map(col => `
+            ${(education.collections || []).filter(col => !/highschool|matric/i.test(String(col.key || col.title || ''))).map(col => `
                 <div class="edu-item" style="margin-bottom: 12px;">
                     <div style="font-weight: bold; font-size: 13px; margin-bottom: 4px;">${col.title}</div>
                     ${col.formatApplied === 'comma'
@@ -363,11 +361,11 @@ const PreviewScreen = ({ navigation }) => {
                 
                 if (isHighEnd && Platform.OS !== 'web') {
                     // TIER 1: In-Memory Base64 Processing (Zero local disk IO)
-                    const { base64 } = await Print.printToFileAsync({ html, width: 612, height: 792, base64: true });
+                    const { base64 } = await printResume(html, 'Resume', { base64: true });
                     if (isMounted) setPreviewUri(`data:application/pdf;base64,${base64}`);
                 } else {
                     // TIER 2: Fast Disk Caching (Offloads memory footprint)
-                    const { uri } = await Print.printToFileAsync({ html, width: 612, height: 792 });
+                    const { uri } = await printResume(html);
                     if (isMounted) setPreviewUri(uri);
                 }
 
@@ -389,7 +387,7 @@ const PreviewScreen = ({ navigation }) => {
         setLoading(true);
         try {
             const html = generateHtml();
-            const { uri } = await Print.printToFileAsync({ html, width: 612, height: 792 }); // Letter size
+            const { uri } = await printResume(html);
 
             const fileName = generateExportFileName(currentLayout, 'pdf');
             const newUri = `${FileSystem.cacheDirectory}${fileName}`;
@@ -406,6 +404,7 @@ const PreviewScreen = ({ navigation }) => {
 
             setExportedFileUri(newUri);
             setExportedFileName(fileName);
+            setModalFormat('pdf');
             setExportModalVisible(true);
 
         } catch (error) {
@@ -418,29 +417,7 @@ const PreviewScreen = ({ navigation }) => {
 
     const generatePlainText = () => {
         if (!resumeData) return "";
-        const { "personal details": pd, experience: expList, education: eduList, Skills: skills, "professional summary": summary } = resumeData;
-        const names = pd?.names || {};
-        
-        let text = `${names.firstName || ''} ${names.Surname || ''}\n\n`;
-        if (summary) text += `EXECUTIVE SUMMARY\n${summary}\n\n`;
-        
-        if (expList && expList.length > 0) {
-            text += `PROFESSIONAL EXPERIENCE\n`;
-            expList.forEach(job => {
-                const duties = extractListLines(job["Key Responsibilities"]).map((line) => `• ${line}`).join('\n');
-                text += `${job.Organization} | ${job.Role}\n${job["Start Date"]} - ${job["End Date"] || 'Present'}\n${duties}\n\n`;
-            });
-        }
-        
-        if (eduList?.tertiary?.length > 0) {
-            text += `EDUCATION\n`;
-            eduList.tertiary.forEach(edu => {
-                const modules = extractListLines(edu["Key Modules"]).map((line) => `• ${line}`).join('\n');
-                text += `${edu.Institution} | ${edu["Qualification Name"]}\n${edu.Year}${modules ? `\n${modules}` : ''}\n\n`;
-            });
-        }
-        
-        return text;
+        return compiledResumePlainText(compileResume(resumeData, uiSettings));
     };
 
     const exportToWord = async (type) => {
@@ -465,6 +442,7 @@ const PreviewScreen = ({ navigation }) => {
 
             setExportedFileUri(fileUri);
             setExportedFileName(fileName);
+            setModalFormat(type === 'text' ? 'word_text' : exportFormat);
             setExportModalVisible(true);
 
         } catch (error) {
@@ -647,7 +625,7 @@ const PreviewScreen = ({ navigation }) => {
                 onDismiss={() => setExportModalVisible(false)}
                 fileUri={exportedFileUri}
                 fileName={exportedFileName}
-                exportFormat={exportFormat}
+                exportFormat={modalFormat}
                 moduleDomain="Resumes"
                 rawTextContent={generatePlainText()}
             />

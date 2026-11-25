@@ -11,8 +11,10 @@ import References from '../components/References';
 import Skills from '../components/Skills';
 
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import * as FileSystem from 'expo-file-system/legacy';
 import { useThemeContext } from '../context/ThemeContext';
 import { createMockResumeData } from '../testing/testUtils';
+import ExportActionModal from '../components/export/ExportActionModal';
 
 const Tab = createMaterialTopTabNavigator();
 
@@ -29,8 +31,27 @@ const EditorScreen: React.FC<EditorScreenProps> = ({ route, navigation }) => {
 
   const [isEditMode, setIsEditMode] = useState<boolean>(route?.params?.isEditMode !== undefined ? route.params.isEditMode : true);
   const [settingsDialogVisible, setSettingsDialogVisible] = useState<boolean>(false);
+  const [backupVisible, setBackupVisible] = useState(false);
+  const [backupUri, setBackupUri] = useState<string | null>(null);
+  const [backupName, setBackupName] = useState('');
+  const [backupText, setBackupText] = useState('');
 
   const toggleColorScheme = uiSettings?.toggleColorScheme || 'semantic';
+
+  const downloadJsonBackup = async () => {
+    try {
+      const body = JSON.stringify(resumeData ?? {}, null, 2);
+      const fileName = `JobReady_CareerData_Backup_${Date.now()}.json`;
+      const fileUri = `${FileSystem.cacheDirectory}${fileName}`;
+      await FileSystem.writeAsStringAsync(fileUri, body);
+      setBackupUri(fileUri);
+      setBackupName(fileName);
+      setBackupText(body);
+      setBackupVisible(true);
+    } catch (err) {
+      Alert.alert('Error', 'Could not write the career record');
+    }
+  };
 
   // Atomic Rollback Guarantee for Reset Career Data
   const handleResetCareerData = () => {
@@ -49,7 +70,7 @@ const EditorScreen: React.FC<EditorScreenProps> = ({ route, navigation }) => {
                 id: resumeData?.id || 'source_of_truth',
                 personal: { names: { firstName: '', Surname: '' }, contact: { Email: '', Phone: '' }, addresses: [] },
                 experience: [],
-                education: { tertiary: [], professionalCertifications: [], highschool: {} },
+                education: { tertiary: [], shortCourses: [], highschool: {}, artisanalCertifications: [], itCertifications: [], professionalCertifications: [], regulatoryCertifications: [], technicalCertifications: [] },
                 skills: { Tech: [], Soft: [], NonAcadCerts: [], SystemsUsed: [] },
                 References: []
               });
@@ -102,6 +123,15 @@ const EditorScreen: React.FC<EditorScreenProps> = ({ route, navigation }) => {
         <Text style={[styles.subtitleCentered, { color: isEditMode ? '#10b981' : '#f87171', fontWeight: 'bold' }]}>
           {isEditMode ? "Edit Mode Active: Form inputs unlocked for typing" : "Read Only Mode Active: Inputs locked. Tap Pencil above to edit"}
         </Text>
+        <Button
+          mode="outlined"
+          icon="database-export"
+          onPress={downloadJsonBackup}
+          textColor={theme.textPrimary}
+          style={{ marginTop: 8, borderRadius: 16, borderColor: theme.border }}
+        >
+          Download JSON Backup
+        </Button>
       </View>
 
       {/* Body Card Container wrapping Top Tab Navigator */}
@@ -195,6 +225,16 @@ const EditorScreen: React.FC<EditorScreenProps> = ({ route, navigation }) => {
           </Dialog.Actions>
         </Dialog>
       </Portal>
+
+      <ExportActionModal
+        visible={backupVisible}
+        onDismiss={() => setBackupVisible(false)}
+        fileUri={backupUri}
+        fileName={backupName}
+        exportFormat="career_json"
+        moduleDomain="Resumes"
+        rawTextContent={backupText}
+      />
     </View>
   );
 };

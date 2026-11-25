@@ -148,7 +148,17 @@ const FieldsSelectionScreen: React.FC<FieldsSelectionScreenProps> = ({ navigatio
 
   // Synchronized item visibility toggle
   const toggleItemVisibility = (itemId: string, category: string, index: number, itemObj?: any) => {
-    if (isMain && !isPopiaFlag(itemId)) return; // Main Resume standard fields locked ALL-ON, POPIA toggles editable
+    if (isMain && !isPopiaFlag(itemId)) return;
+
+    if (category === 'catalog') {
+      const newStatus = index === 0;
+      const currentVisMap = activeConfig.visibility || {};
+      const newVisMap = { ...currentVisMap, [itemId]: newStatus };
+      const updatedConfigs = configurations.map(c => c.id === selectedConfigId ? { ...c, visibility: newVisMap } : c);
+      setConfigurations(updatedConfigs);
+      persistCompileConfig({ ...activeConfig, visibility: newVisMap }, newVisMap);
+      return;
+    }
 
     const currentVis = isVisible(itemId, itemObj);
     const newStatus = !currentVis;
