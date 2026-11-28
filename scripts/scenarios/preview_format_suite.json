@@ -1,23 +1,34 @@
 {
   "name": "Preview Format & CSV Subtitle Cleanup Verification Suite",
   "description": "Hub → Career Data → Field Visibility → Preview (subtitle cleanup); aligned with ResumePipelineFooter labels.",
+  "package": "com.neltzsocial.jobready.offline",
+  "skipLaunch": true,
   "steps": [
     {
-      "description": "Return to Hub",
-      "action": "tap-target",
-      "target": "footer_home",
-      "delayMs": 1000
+      "description": "Clean launch (QA bootstrap → Alice)",
+      "action": "clear-app",
+      "delayMs": 800
     },
     {
-      "description": "Hub is showing",
+      "description": "Dismiss exit dialog if present",
+      "action": "dismiss-exit",
+      "delayMs": 400
+    },
+    {
+      "description": "Cold-start paint (bootstrap + Hub)",
+      "action": "wait",
+      "delayMs": 8000
+    },
+    {
+      "description": "Hub ready",
       "action": "assert-ui",
-      "expect": ["JobReady Hub"]
+      "expect": ["JobReady Hub", "Resume Builder"]
     },
     {
       "description": "Tap Resume Builder from Hub",
       "action": "tap-target",
       "target": "resumebuilder",
-      "delayMs": 1500
+      "delayMs": 2000
     },
     {
       "description": "Career Data opened",
