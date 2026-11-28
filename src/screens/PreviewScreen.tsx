@@ -21,6 +21,14 @@ import ResumePipelineFooter from '../components/resume/ResumePipelineFooter';
 
 const DEFAULT_RESUME_LAYOUTS = ['professional', 'modern', 'minimalist', 'chronological', 'functional'];
 
+function resolveLayoutStripIds(uiSettings) {
+    const pinned = uiSettings?.layoutStripIds;
+    if (Array.isArray(pinned) && pinned.length > 0) {
+        return pinned.filter((id) => DEFAULT_RESUME_LAYOUTS.includes(id));
+    }
+    return DEFAULT_RESUME_LAYOUTS;
+}
+
 const PreviewScreen = ({ navigation }) => {
     const { resumeData, updateResumeData, uiSettings, updateUiSettings } = useContext(ResumeContext);
     const { theme } = useThemeContext();
@@ -45,6 +53,17 @@ const PreviewScreen = ({ navigation }) => {
 
     // Layout State (Saved in UI Settings)
     const currentLayout = uiSettings?.Layout || uiSettings?.["Document Settings"]?.Layout || 'professional';
+
+    const layoutStripIds = resolveLayoutStripIds(uiSettings);
+
+    const toggleStripLayout = (layoutId, enabled) => {
+        const base = new Set(layoutStripIds);
+        if (enabled) base.add(layoutId);
+        else base.delete(layoutId);
+        const next = DEFAULT_RESUME_LAYOUTS.filter((id) => base.has(id));
+        if (next.length === 0) return;
+        updateUiSettings({ ...(uiSettings || {}), layoutStripIds: next });
+    };
 
     const changeLayout = (newLayout) => {
         updateUiSettings({ 
@@ -480,7 +499,7 @@ const PreviewScreen = ({ navigation }) => {
                         </View>
                     </View>
                     <Text style={[styles.subtitleCentered, { color: theme.textSecondary }]}>
-                        Preview compiled CV — open gear for Layout Editor and viewer options
+                        Pick a layout on the strip below; gear for strip pins, viewer options, and future custom layouts
                     </Text>
                 </View>
             )}
@@ -491,6 +510,22 @@ const PreviewScreen = ({ navigation }) => {
                 { backgroundColor: theme.bgSurface, borderColor: theme.border, marginBottom: 60 + Math.max(insets.bottom, 0) },
                 isFullScreenPreview && { marginHorizontal: 4, marginTop: 4, marginBottom: 60 + Math.max(insets.bottom, 0) }
             ]}>
+                {!isFullScreenPreview && (
+                    <View style={{ marginBottom: 10 }}>
+                        <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>CV layout (quick pick)</Text>
+                        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                            {layoutStripIds.map((l) => (
+                                <TouchableOpacity key={l} onPress={() => changeLayout(l)} style={{ marginRight: 8 }}>
+                                    <Card style={[styles.layoutCard, { backgroundColor: theme.bgDark, borderColor: currentLayout === l ? theme.accent : theme.border }]}>
+                                        <Card.Content style={styles.cardContent}>
+                                            <Text style={[styles.layoutText, { color: currentLayout === l ? theme.accent : theme.textPrimary }]}>{l.toUpperCase()}</Text>
+                                        </Card.Content>
+                                    </Card>
+                                </TouchableOpacity>
+                            ))}
+                        </ScrollView>
+                    </View>
+                )}
                 <View style={[styles.previewArea, isFullScreenPreview && { flex: 1 }]}>
                     <SmartPreviewer 
                         data={resumeData} 
@@ -571,9 +606,20 @@ const PreviewScreen = ({ navigation }) => {
 
                     <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600', marginBottom: 8 }}>Layout Editor</Text>
                     <Text style={{ fontSize: 11, color: theme.textSecondary, marginBottom: 10 }}>
-                        Default résumé layouts (more layouts can be added here later)
+                        Full catalog (built-in). Custom layout authoring ships in a later Mod_9 tranche.
                     </Text>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16 }}>
+                    <Text style={{ color: theme.textPrimary, fontSize: 12, fontWeight: '600', marginBottom: 6 }}>Pinned to preview strip</Text>
+                    {DEFAULT_RESUME_LAYOUTS.map((l) => (
+                        <View key={`pin-${l}`} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                            <Text style={{ color: theme.textSecondary, fontSize: 12 }}>{l}</Text>
+                            <Switch
+                                value={layoutStripIds.includes(l)}
+                                onValueChange={(on) => toggleStripLayout(l, on)}
+                                disabled={layoutStripIds.includes(l) && layoutStripIds.length === 1}
+                            />
+                        </View>
+                    ))}
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16, marginTop: 8 }}>
                         {DEFAULT_RESUME_LAYOUTS.map((l) => (
                             <TouchableOpacity key={l} onPress={() => changeLayout(l)} style={{ marginRight: 8 }}>
                                 <Card style={[styles.layoutCard, { backgroundColor: theme.bgDark, borderColor: currentLayout === l ? theme.accent : theme.border }]}>
