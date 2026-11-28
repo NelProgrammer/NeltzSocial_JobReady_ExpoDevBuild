@@ -97,18 +97,18 @@ const LoginScreen: React.FC<LoginScreenProps> = () => {
 
             {/* 1. SOCIAL PROVIDERS */}
             <View style={styles.socialGrid}>
-              <Button mode="contained" icon="google" onPress={() => {}} style={[styles.socialBtn, { backgroundColor: '#4285F4' }]} labelStyle={{ color: '#fff' }}>
+              <Button mode="contained" icon="google" onPress={() => Alert.alert('Sign in', 'Social sign-in will use the same backend session as web (Mod_4). Not wired on device yet.')} style={[styles.socialBtn, { backgroundColor: '#4285F4' }]} labelStyle={{ color: '#fff' }}>
                 Google
               </Button>
-              <Button mode="contained" icon="linkedin" onPress={() => {}} style={[styles.socialBtn, { backgroundColor: '#0077B5' }]} labelStyle={{ color: '#fff' }}>
+              <Button mode="contained" icon="linkedin" onPress={() => Alert.alert('Sign in', 'Social sign-in will use the same backend session as web (Mod_4). Not wired on device yet.')} style={[styles.socialBtn, { backgroundColor: '#0077B5' }]} labelStyle={{ color: '#fff' }}>
                 LinkedIn
               </Button>
             </View>
             <View style={[styles.socialGrid, { marginTop: 12 }]}>
-              <Button mode="contained" icon="facebook" onPress={() => {}} style={[styles.socialBtn, { backgroundColor: '#1877F2' }]} labelStyle={{ color: '#fff' }}>
+              <Button mode="contained" icon="facebook" onPress={() => Alert.alert('Sign in', 'Social sign-in will use the same backend session as web (Mod_4). Not wired on device yet.')} style={[styles.socialBtn, { backgroundColor: '#1877F2' }]} labelStyle={{ color: '#fff' }}>
                 Facebook
               </Button>
-              <Button mode="contained" icon="twitter" onPress={() => {}} style={[styles.socialBtn, { backgroundColor: '#000' }]} labelStyle={{ color: '#fff' }}>
+              <Button mode="contained" icon="twitter" onPress={() => Alert.alert('Sign in', 'Social sign-in will use the same backend session as web (Mod_4). Not wired on device yet.')} style={[styles.socialBtn, { backgroundColor: '#000' }]} labelStyle={{ color: '#fff' }}>
                 Twitter
               </Button>
             </View>

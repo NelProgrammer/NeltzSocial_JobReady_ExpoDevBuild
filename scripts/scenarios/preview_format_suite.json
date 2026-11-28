@@ -1,6 +1,6 @@
 {
   "name": "Preview Format & CSV Subtitle Cleanup Verification Suite",
-  "description": "Walks Hub → Resume Builder → Fields → Preview and asserts each screen's title text.",
+  "description": "Hub → Career Data → Field Visibility → Preview (subtitle cleanup); aligned with ResumePipelineFooter labels.",
   "steps": [
     {
       "description": "Return to Hub",
@@ -51,9 +51,9 @@
       "forbid": ["CSV:"]
     },
     {
-      "description": "Tap Configure Fields",
+      "description": "Next: Field Visibility",
       "action": "tap-target",
-      "target": "configure_btn",
+      "target": "field_visibility_btn",
       "delayMs": 1500
     },
     {
@@ -63,9 +63,20 @@
       "expect": ["Field Visibility"]
     },
     {
-      "description": "Tap Preview CV",
-      "action": "tap-text",
-      "text": "Preview CV",
+      "description": "Next: Formatting & Layout",
+      "action": "tap-target",
+      "target": "formatting_btn",
+      "delayMs": 1200
+    },
+    {
+      "description": "Formatting screen title",
+      "action": "assert-ui",
+      "expect": ["Formatting & Layout"]
+    },
+    {
+      "description": "Next: Resume Preview",
+      "action": "tap-target",
+      "target": "resume_preview_btn",
       "delayMs": 2000
     },
     {

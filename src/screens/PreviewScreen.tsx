@@ -17,6 +17,9 @@ import { compileResume, CompiledResumeDocument, compiledResumePlainText } from '
 import { printResume } from '../platform/printResume';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Device from 'expo-device';
+import ResumePipelineFooter from '../components/resume/ResumePipelineFooter';
+
+const DEFAULT_RESUME_LAYOUTS = ['professional', 'modern', 'minimalist', 'chronological', 'functional'];
 
 const PreviewScreen = ({ navigation }) => {
     const { resumeData, updateResumeData, uiSettings, updateUiSettings } = useContext(ResumeContext);
@@ -461,7 +464,7 @@ const PreviewScreen = ({ navigation }) => {
                     <View style={styles.headerRow}>
                         <TouchableOpacity
                             style={[styles.navBtn, { backgroundColor: theme.bgDark, borderColor: theme.border }]}
-                            onPress={() => navigation.goBack()}
+                            onPress={() => navigation.navigate('Formatting')}
                             activeOpacity={0.7}
                             accessibilityLabel="Back"
                             accessibilityRole="button"
@@ -476,7 +479,9 @@ const PreviewScreen = ({ navigation }) => {
                             <Text style={{ color: '#fff', fontSize: 10, fontWeight: 'bold' }}>Preview Mode</Text>
                         </View>
                     </View>
-                    <Text style={[styles.subtitleCentered, { color: theme.textSecondary }]}>Select template layout and export to PDF, Word or Google Docs</Text>
+                    <Text style={[styles.subtitleCentered, { color: theme.textSecondary }]}>
+                        Preview compiled CV — open gear for Layout Editor and viewer options
+                    </Text>
                 </View>
             )}
 
@@ -486,23 +491,6 @@ const PreviewScreen = ({ navigation }) => {
                 { backgroundColor: theme.bgSurface, borderColor: theme.border, marginBottom: 60 + Math.max(insets.bottom, 0) },
                 isFullScreenPreview && { marginHorizontal: 4, marginTop: 4, marginBottom: 60 + Math.max(insets.bottom, 0) }
             ]}>
-                {!isFullScreenPreview && (
-                    <View style={styles.topContainer}>
-                        <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>Select CV Format (Layout)</Text>
-                        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.layoutScroll}>
-                            {['professional', 'modern', 'minimalist', 'chronological', 'functional'].map((l) => (
-                                <TouchableOpacity key={l} onPress={() => changeLayout(l)}>
-                                    <Card style={[styles.layoutCard, { backgroundColor: theme.bgDark, borderColor: currentLayout === l ? theme.accent : theme.border }]}>
-                                        <Card.Content style={styles.cardContent}>
-                                            <Text style={[styles.layoutText, { color: currentLayout === l ? theme.accent : theme.textPrimary }]}>{l.toUpperCase()}</Text>
-                                        </Card.Content>
-                                    </Card>
-                                </TouchableOpacity>
-                            ))}
-                        </ScrollView>
-                    </View>
-                )}
-
                 <View style={[styles.previewArea, isFullScreenPreview && { flex: 1 }]}>
                     <SmartPreviewer 
                         data={resumeData} 
@@ -539,54 +527,63 @@ const PreviewScreen = ({ navigation }) => {
                 )}
             </View>
 
-            {/* Persistent Sticky Footer Card */}
-            <View style={[styles.footerCard, { backgroundColor: theme.bgDark, borderColor: theme.border, height: 56 + Math.max(insets.bottom, 0), paddingBottom: Math.max(insets.bottom, 4) }]}>
-                <TouchableOpacity
-                    style={[styles.footerIconBtn, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
-                    onPress={() => navigation.navigate('Hub')}
-                    activeOpacity={0.7}
-                    accessibilityLabel="JobReady Hub"
-                    accessibilityRole="button"
-                >
-                    <MaterialCommunityIcons name="home-outline" size={22} color={theme.textPrimary} />
-                </TouchableOpacity>
-
-                <View style={styles.footerCenterGroup}>
-                    <TouchableOpacity 
-                        style={[styles.footerIconBtn, { backgroundColor: isFullScreenPreview ? theme.accent : theme.bgSurface, borderColor: theme.border, marginRight: 8 }]} 
-                        onPress={() => setIsFullScreenPreview(!isFullScreenPreview)} 
-                        activeOpacity={0.7}
-                    >
-                        <MaterialCommunityIcons name={isFullScreenPreview ? "fullscreen-exit" : "crop-free"} size={20} color={isFullScreenPreview ? "#fff" : theme.accent} />
-                    </TouchableOpacity>
-
-                    <Button
-                        mode="contained"
-                        icon={exportFormat === 'pdf' ? "file-pdf-box" : "file-word-box"}
-                        onPress={() => {
-                            if (exportFormat === 'pdf') {
-                                printToFile();
-                            } else {
-                                exportToWord(exportFormat === 'word_text' ? 'text' : 'layout');
-                            }
-                        }}
-                        loading={loading}
-                        style={{ borderRadius: 20, backgroundColor: theme.accent }}
-                    >
-                        Export File
-                    </Button>
-                </View>
-
-                <TouchableOpacity style={[styles.footerIconBtn, { backgroundColor: theme.bgSurface, borderColor: theme.border }]} onPress={() => setIsSettingsOpen(true)} activeOpacity={0.7}>
-                    <MaterialCommunityIcons name="cog-outline" size={22} color={theme.accent} />
-                </TouchableOpacity>
-            </View>
+            <ResumePipelineFooter
+                step="preview"
+                navigation={navigation}
+                theme={theme}
+                insets={insets}
+                onTrailingPress={() => setIsSettingsOpen(true)}
+                centerOverride={(
+                    <View style={styles.footerCenterGroup}>
+                        <TouchableOpacity
+                            style={[styles.footerIconBtn, { backgroundColor: isFullScreenPreview ? theme.accent : theme.bgSurface, borderColor: theme.border, marginRight: 8 }]}
+                            onPress={() => setIsFullScreenPreview(!isFullScreenPreview)}
+                            activeOpacity={0.7}
+                        >
+                            <MaterialCommunityIcons name={isFullScreenPreview ? 'fullscreen-exit' : 'crop-free'} size={20} color={isFullScreenPreview ? '#fff' : theme.accent} />
+                        </TouchableOpacity>
+                        <Button
+                            mode="contained"
+                            icon={exportFormat === 'pdf' ? 'file-pdf-box' : 'file-word-box'}
+                            onPress={() => {
+                                if (exportFormat === 'pdf') {
+                                    printToFile();
+                                } else {
+                                    exportToWord(exportFormat === 'word_text' ? 'text' : 'layout');
+                                }
+                            }}
+                            loading={loading}
+                            style={{ borderRadius: 20, backgroundColor: theme.accent }}
+                        >
+                            Export File
+                        </Button>
+                    </View>
+                )}
+            />
 
             {/* Viewer Settings Modal */}
             <Portal>
                 <Modal visible={isSettingsOpen} onDismiss={() => setIsSettingsOpen(false)} contentContainerStyle={[styles.modalContainer, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
-                    <Text style={{ fontSize: 16, fontWeight: 'bold', color: theme.textPrimary, marginBottom: 4 }}>Viewer Configuration</Text>
-                    <Text style={{ fontSize: 11, color: theme.textSecondary, marginBottom: 16 }}>Configure document preview scale & scroll locks</Text>
+                    <Text style={{ fontSize: 16, fontWeight: 'bold', color: theme.textPrimary, marginBottom: 4 }}>Preview Settings</Text>
+                    <Text style={{ fontSize: 11, color: theme.textSecondary, marginBottom: 16 }}>
+                        Layout Editor, fit mode, and canvas behaviour
+                    </Text>
+
+                    <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600', marginBottom: 8 }}>Layout Editor</Text>
+                    <Text style={{ fontSize: 11, color: theme.textSecondary, marginBottom: 10 }}>
+                        Default résumé layouts (more layouts can be added here later)
+                    </Text>
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16 }}>
+                        {DEFAULT_RESUME_LAYOUTS.map((l) => (
+                            <TouchableOpacity key={l} onPress={() => changeLayout(l)} style={{ marginRight: 8 }}>
+                                <Card style={[styles.layoutCard, { backgroundColor: theme.bgDark, borderColor: currentLayout === l ? theme.accent : theme.border }]}>
+                                    <Card.Content style={styles.cardContent}>
+                                        <Text style={[styles.layoutText, { color: currentLayout === l ? theme.accent : theme.textPrimary }]}>{l.toUpperCase()}</Text>
+                                    </Card.Content>
+                                </Card>
+                            </TouchableOpacity>
+                        ))}
+                    </ScrollView>
 
                     <View style={styles.modalRow}>
                         <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600' }}>Fit Mode</Text>

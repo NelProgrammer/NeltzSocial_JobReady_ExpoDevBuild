@@ -25,6 +25,66 @@ $script:SawHttp = $false
 $script:SawDb = $false
 $script:Job2Base = ""
 $script:LastToken = ""
+$WorkspaceRoot = "c:\Users\Drow\Documents\Coding_Space\Neltz_Social\JobReady"
+
+function Start-DockerDesktopIfNeeded {
+    $daemonOk = $false
+    try {
+        cmd.exe /c "docker info >nul 2>&1"
+        if ($LASTEXITCODE -eq 0) { $daemonOk = $true }
+    } catch { }
+    if ($daemonOk) { return }
+
+    $candidates = @(
+        "$env:LOCALAPPDATA\Programs\DockerDesktop\Docker Desktop.exe",
+        "$env:ProgramFiles\Docker\Docker\Docker Desktop.exe"
+    ) | Where-Object { Test-Path $_ }
+    if (-not $candidates) {
+        Fail-Step "Docker daemon offline and Docker Desktop.exe not found. Start Docker manually."
+        return
+    }
+    Write-Host "[INFRA] Starting Docker Desktop..." -ForegroundColor Cyan
+    Start-Process $candidates[0]
+    for ($i = 0; $i -lt 120; $i++) {
+        Start-Sleep -Seconds 2
+        cmd.exe /c "docker info >nul 2>&1"
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "[INFRA] Docker daemon ready." -ForegroundColor Green
+            return
+        }
+    }
+    Fail-Step "Docker daemon did not become ready within 240s."
+}
+
+function Ensure-JobReadyJob2Stack {
+    param([string]$ContainerName = "jobready_postgres_db")
+
+    Start-DockerDesktopIfNeeded
+    if ($script:Failed) { return }
+
+    $running = cmd.exe /c "docker ps --filter `"name=$ContainerName`" --format `"{{.Names}}`" 2>nul"
+    if ($running -notmatch $ContainerName) {
+        Write-Host "[INFRA] Bringing up Postgres + Node middleware (docker compose)..." -ForegroundColor Cyan
+        $dbCompose = Join-Path $WorkspaceRoot "NS_JR_Backend_DB\docker-compose.yml"
+        $nodeCompose = Join-Path $WorkspaceRoot "NS_JR_Backend_Node\docker-compose.yml"
+        cmd.exe /c "docker compose -f `"$dbCompose`" up -d" | Out-Host
+        cmd.exe /c "docker compose -f `"$nodeCompose`" up -d" | Out-Host
+        Start-Sleep -Seconds 5
+    }
+
+    for ($i = 0; $i -lt 45; $i++) {
+        try {
+            $h = Invoke-RestMethod -Uri "http://127.0.0.1:3000/health" -TimeoutSec 3
+            if ($h.database_connected -eq $true) {
+                Write-Host "[INFRA] Job 2 health OK (database_connected=true)." -ForegroundColor Green
+                $script:Job2Base = "http://127.0.0.1:3000"
+                return
+            }
+        } catch { }
+        Start-Sleep -Seconds 2
+    }
+    Fail-Step "Job 2 middleware on :3000 not healthy after docker compose up."
+}
 
 function Fail-Step([string]$reason) {
     $script:Failed = $true
@@ -64,9 +124,14 @@ $tabLabels = @{
     "pdfworkbench"  = "PDF Workbench"
     "back_button"   = $null
     "footer_home"   = "JobReady Hub"
-    "configure_btn" = "Configure Fields"
-    "footer_gear"   = "App Settings"
-    "preview_cv"    = "Preview CV"
+    "available_profiles"   = "Available Profiles"
+    "field_visibility_btn" = "Field Visibility"
+    "formatting_btn"       = "Formatting & Layout"
+    "resume_preview_btn"   = "Resume Preview"
+    "footer_gear"          = "App Settings"
+    # Legacy alias — do not use for QA on 5-step pipeline builds
+    "configure_btn"        = "Field Visibility"
+    "preview_cv"           = "Resume Preview"
 }
 
 function Capture-ScreenStream([string]$targetDev, [string]$outPath) {
@@ -393,6 +458,23 @@ function Invoke-AssertDb([string]$sql, $expect) {
     $script:SawDb = $true
 }
 
+function Invoke-InjectFixtures([string]$targetDev, [string]$pkg) {
+    $push = Join-Path $PSScriptRoot "push_async_storage_fixtures.ps1"
+    if (-not (Test-Path $push)) { Fail-Step "push_async_storage_fixtures.ps1 missing"; return }
+    Write-Host "  Injecting Thabo/Lerato demo fixtures into $pkg..." -ForegroundColor Cyan
+    & $push -Package $pkg -Device $targetDev
+    if ($LASTEXITCODE -ne 0) {
+        Fail-Step "Fixture injection failed. Install debug APK (assembleDebug) for run-as, or use seed upgrade suite."
+        return
+    }
+    cmd.exe /c "adb -s $targetDev shell am force-stop $pkg >nul 2>&1"
+    Start-Sleep -Milliseconds 400
+    cmd.exe /c "adb -s $targetDev shell monkey -p $pkg -c android.intent.category.LAUNCHER 1 >nul 2>&1"
+    Start-Sleep -Milliseconds 3000
+    Dismiss-ExitIfPresent $targetDev
+    Write-Host "  [OK] Fixtures loaded; app relaunched." -ForegroundColor Green
+}
+
 function Invoke-LoadSeed {
     $workspace = "c:\Users\Drow\Documents\Coding_Space\Neltz_Social\JobReady"
     $nodeDir = Join-Path $workspace "NS_JR_Backend_Node"
@@ -441,6 +523,7 @@ function Invoke-Step($step, [string]$targetDev) {
             Dismiss-ExitIfPresent $targetDev
         }
         "load-seed" { Invoke-LoadSeed }
+        "inject-fixtures" { Invoke-InjectFixtures $targetDev $script:TargetPkg }
         "assert-db" {
             if (-not $step.sql) { Fail-Step "assert-db missing sql"; break }
             Invoke-AssertDb -sql $step.sql -expect (Get-StepExpect $step)
@@ -474,18 +557,26 @@ function Invoke-Step($step, [string]$targetDev) {
             $key = ([string]$step.target).ToLower()
             $label = $tabLabels[$key]
             if (-not $label) { Fail-Step "Unknown target '$key' - use tap-text with on-screen copy."; break }
+            $opt = ($step.optional -eq $true)
             if ($key -eq "footer_home") {
-                Tap-UiText $targetDev $label -FooterFallback "left"
+                Tap-UiText $targetDev $label -FooterFallback "left" -Optional:($opt)
             } elseif ($key -eq "footer_gear") {
-                Tap-UiText $targetDev $label -FooterFallback "right"
+                Tap-UiText $targetDev $label -FooterFallback "right" -Optional:($opt)
             } else {
-                Tap-UiText $targetDev $label
+                Tap-UiText $targetDev $label -Optional:($opt)
             }
         }
         "tap-coords" {
             Fail-Step "tap-coords is forbidden. Stale pixels caused false successes. Use tap-text."
         }
         "type-text" {
+            if ($step.optional -eq $true) {
+                $nodes = Get-UiNodes $targetDev
+                if (-not (Get-UiBlob $nodes)) {
+                    Write-Host "  Optional type-text skipped (no UI)." -ForegroundColor DarkGray
+                    break
+                }
+            }
             Type-AdbText $targetDev $step.text
         }
         "swipe" {
@@ -523,8 +614,8 @@ if ($Action -ne "") {
         "tap" { adb -s $Device shell input tap $Coords | Out-Null }
         "swipe" { adb -s $Device shell input swipe $Coords | Out-Null }
         "type-text" { Type-AdbText $Device $Text }
-        "clear-app" { Invoke-ClearApp $Device $Package }
-        "reset-local" { Invoke-ClearApp $Device $Package }
+        "clear-app" { Invoke-ClearApp $Device $script:TargetPkg }
+        "reset-local" { Invoke-ClearApp $Device $script:TargetPkg }
         "home" { adb -s $Device shell input keyevent KEYCODE_HOME | Out-Null }
         "back" { adb -s $Device shell input keyevent KEYCODE_BACK | Out-Null }
         "capture" { Capture-ScreenStream -targetDev $Device -outPath $Capture }
@@ -565,9 +656,20 @@ Write-Host "Description: $($suiteJson.description)" -ForegroundColor DarkGray
 Write-Host "Target Device: $Device" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 
-$targetPkg = if ($suiteJson.package) { $suiteJson.package } else { "com.neltzsocial.jobready.offline" }
+if ($suiteJson.requireJob2 -eq $true -or $suiteJson.requireFourState -eq $true) {
+    Ensure-JobReadyJob2Stack -ContainerName $DbContainer
+    if ($Device -match '^emulator-') {
+        cmd.exe /c "adb -s $Device reverse tcp:3000 tcp:3000 >nul 2>&1"
+        Write-Host "[INFRA] adb reverse tcp:3000 -> host Job 2." -ForegroundColor DarkGray
+    }
+}
+
+$targetPkg = if ($suiteJson.package) { $suiteJson.package } elseif ($Package -and $Package -ne "com.neltzsocial.jobready.offline") { $Package } else { "com.neltzsocial.jobready.offline" }
 $script:TargetPkg = $targetPkg
 if ($suiteJson.skipLaunch -ne $true) {
+    Write-Host "Resetting $targetPkg to a clean launch (force-stop)..." -ForegroundColor DarkGray
+    cmd.exe /c "adb -s $Device shell am force-stop $targetPkg >nul 2>&1"
+    Start-Sleep -Milliseconds 400
     Write-Host "Bringing $targetPkg to foreground..." -ForegroundColor DarkGray
     cmd.exe /c "adb -s $Device shell monkey -p $targetPkg -c android.intent.category.LAUNCHER 1 >nul 2>&1"
     Start-Sleep -Milliseconds 2500

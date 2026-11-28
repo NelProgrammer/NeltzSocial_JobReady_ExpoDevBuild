@@ -8,7 +8,12 @@ import { ResumeContext } from '../context/ResumeContext';
 import { useThemeContext } from '../context/ThemeContext';
 import { ResumeConfiguration } from '../types/resume';
 import { VisibilityTab } from '../components/config/VisibilityTab';
-import { FormattingTab } from '../components/config/FormattingTab';
+import {
+  defaultConfigurations,
+  getResumeWorkbenchSession,
+  setResumeWorkbenchSession,
+} from '../hooks/resumeWorkbenchSession';
+import ResumePipelineFooter from '../components/resume/ResumePipelineFooter';
 
 type FieldsSelectionScreenProps = {
   navigation?: any;
@@ -19,36 +24,21 @@ const FieldsSelectionScreen: React.FC<FieldsSelectionScreenProps> = ({ navigatio
   const { theme } = useThemeContext();
   const insets = useSafeAreaInsets();
 
-  // Top Segmented Tab State
-  const [activeTab, setActiveTab] = useState<'visibility' | 'formatting'>('visibility');
-
-  // Local configurations state (Main Resume + Targeted Resumes)
-  const [configurations, setConfigurations] = useState<ResumeConfiguration[]>([
-    {
-      id: 'main_config',
-      primaryResumeId: resumeData?.id || 'master',
-      profileId: 'local_user',
-      name: 'Main Resume (All Fields)',
-      configType: 'main',
-      visibility: {},
-      certificationsVisibility: {},
-      fieldParityIndicators: {},
-      lastModified: new Date().toISOString()
-    },
-    {
-      id: 'targeted_sales',
-      primaryResumeId: resumeData?.id || 'master',
-      profileId: 'local_user',
-      name: 'Targeted Application CV',
-      configType: 'targeted',
-      visibility: resumeData?.visibility || {},
-      certificationsVisibility: {},
-      fieldParityIndicators: {},
-      lastModified: new Date().toISOString()
+  const sessionSeed = getResumeWorkbenchSession(resumeData?.id);
+  const [configurations, setConfigurations] = useState<ResumeConfiguration[]>(() => {
+    const base = sessionSeed.configurations.length ? sessionSeed.configurations : defaultConfigurations(resumeData?.id);
+    if (base[1]?.configType === 'targeted') {
+      const vis = resumeData?.visibility && Object.keys(resumeData.visibility).length
+        ? resumeData.visibility
+        : base[1].visibility;
+      if (vis && Object.keys(vis).length) {
+        base[1] = { ...base[1], visibility: { ...vis } };
+      }
     }
-  ]);
+    return base;
+  });
 
-  const [selectedConfigId, setSelectedConfigId] = useState<string>('main_config');
+  const [selectedConfigId, setSelectedConfigId] = useState<string>(sessionSeed.selectedConfigId);
   const [createDialogVisible, setCreateDialogVisible] = useState<boolean>(false);
   const [newConfigName, setNewConfigName] = useState<string>('');
 
@@ -100,13 +90,25 @@ const FieldsSelectionScreen: React.FC<FieldsSelectionScreenProps> = ({ navigatio
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    setResumeWorkbenchSession({ configurations, selectedConfigId });
+  }, [configurations, selectedConfigId]);
+
   const handleDropdownSelect = (item: any) => {
     if (item.value === '__CREATE__') {
       setNewConfigName('');
       setCreateDialogVisible(true);
     } else {
       setSelectedConfigId(item.value);
-      const next = configurations.find(c => c.id === item.value);
+      let next = configurations.find(c => c.id === item.value);
+      if (
+        next?.configType === 'targeted' &&
+        resumeData?.visibility &&
+        !Object.keys(next.visibility || {}).length
+      ) {
+        next = { ...next, visibility: resumeData.visibility };
+        setConfigurations((prev) => prev.map((c) => (c.id === next!.id ? next! : c)));
+      }
       if (next) persistCompileConfig(next);
     }
   };
@@ -260,122 +262,26 @@ const FieldsSelectionScreen: React.FC<FieldsSelectionScreenProps> = ({ navigatio
         </View>
 
         <Text style={[styles.subtitleCentered, { color: theme.textSecondary }]}>
-          {isMain ? "Main Resume: 100% visible (Locked ALL-ON)" : "Targeted Resume: Customize field visibility and document formatting below"}
+          {isMain ? 'Main Resume: 100% visible (Locked ALL-ON)' : 'Targeted Resume: choose which fields appear on this CV'}
         </Text>
-
-        {/* Top Segmented Control Tabs */}
-        <View style={[styles.segmentContainer, { backgroundColor: theme.bgDark, borderColor: theme.border }]}>
-          <TouchableOpacity
-            style={[
-              styles.segmentTab,
-              activeTab === 'visibility' && { backgroundColor: theme.accent }
-            ]}
-            onPress={() => setActiveTab('visibility')}
-            activeOpacity={0.8}
-          >
-            <MaterialCommunityIcons
-              name="eye-outline"
-              size={16}
-              color={activeTab === 'visibility' ? '#ffffff' : theme.textSecondary}
-              style={{ marginRight: 6 }}
-            />
-            <Text
-              style={[
-                styles.segmentText,
-                { color: activeTab === 'visibility' ? '#ffffff' : theme.textSecondary }
-              ]}
-            >
-              Field Visibility
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.segmentTab,
-              activeTab === 'formatting' && { backgroundColor: theme.accent }
-            ]}
-            onPress={() => setActiveTab('formatting')}
-            activeOpacity={0.8}
-          >
-            <MaterialCommunityIcons
-              name="palette-outline"
-              size={16}
-              color={activeTab === 'formatting' ? '#ffffff' : theme.textSecondary}
-              style={{ marginRight: 6 }}
-            />
-            <Text
-              style={[
-                styles.segmentText,
-                { color: activeTab === 'formatting' ? '#ffffff' : theme.textSecondary }
-              ]}
-            >
-              Formatting & Layout
-            </Text>
-          </TouchableOpacity>
-        </View>
+        <Text style={{ textAlign: 'center', color: theme.accent, fontSize: 12, fontWeight: 'bold', marginTop: 4 }}>
+          Field Visibility
+        </Text>
       </View>
 
-      {/* Body Card Container hosting active tab */}
       <View style={[styles.bodyCard, { backgroundColor: theme.bgSurface, borderColor: theme.border, marginBottom: 60 + Math.max(insets.bottom, 0) }]}>
-        {activeTab === 'visibility' ? (
-          <VisibilityTab
-            resumeData={resumeData}
-            activeConfig={activeConfig}
-            isMain={isMain}
-            isVisible={isVisible}
-            toggleItemVisibility={toggleItemVisibility}
-            switchColors={switchColors}
-            theme={theme}
-          />
-        ) : (
-          <FormattingTab
-            uiSettings={uiSettings}
-            updateUiSettings={updateUiSettings}
-            theme={theme}
-            switchColors={switchColors}
-            isMain={isMain}
-            resumeData={resumeData}
-          />
-        )}
+        <VisibilityTab
+          resumeData={resumeData}
+          activeConfig={activeConfig}
+          isMain={isMain}
+          isVisible={isVisible}
+          toggleItemVisibility={toggleItemVisibility}
+          switchColors={switchColors}
+          theme={theme}
+        />
       </View>
 
-      {/* Sticky Footer Card adhering to Universal Screen Safety */}
-      <View style={[
-        styles.footerCard,
-        {
-          backgroundColor: theme.bgSurface,
-          borderColor: theme.border,
-          height: 56 + Math.max(insets.bottom, 0),
-          paddingBottom: Math.max(insets.bottom, 4)
-        }
-      ]}>
-        <TouchableOpacity
-          style={[styles.footerIconBtn, { backgroundColor: theme.bgDark, borderColor: theme.border }]}
-          onPress={() => navigation.navigate('Hub')}
-          activeOpacity={0.7}
-          accessibilityLabel="JobReady Hub"
-          accessibilityRole="button"
-        >
-          <MaterialCommunityIcons name="home-outline" size={22} color={theme.textPrimary} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.actionBtn, { backgroundColor: theme.accent }]}
-          onPress={() => navigation.navigate('Preview')}
-          activeOpacity={0.8}
-        >
-          <Text style={{ color: '#fff', fontWeight: 'bold', fontSize: 13, marginRight: 6 }}>Preview CV</Text>
-          <MaterialCommunityIcons name="arrow-right" size={18} color="#fff" />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.footerIconBtn, { backgroundColor: theme.bgDark, borderColor: theme.border }]}
-          onPress={() => navigation.navigate('Editor')}
-          activeOpacity={0.7}
-        >
-          <MaterialCommunityIcons name="pencil-outline" size={22} color={theme.accent} />
-        </TouchableOpacity>
-      </View>
+      <ResumePipelineFooter step="visibility" navigation={navigation} theme={theme} insets={insets} />
 
       {/* Create Targeted Resume Dialog */}
       <Portal>

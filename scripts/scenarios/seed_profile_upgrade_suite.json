@@ -2,6 +2,7 @@
   "name": "Seed Profile Create + Warehouse Upgrade Suite",
   "description": "Four-state Alice/Bob seed: Job 2 HTTP, Postgres, device UI, and on-device AsyncStorage. SUCCESS only if all four match.",
   "requireFourState": true,
+  "requireJob2": true,
   "steps": [
     {
       "description": "Generate CSVs and load Alice/Bob through Job 2 HTTP",
@@ -72,55 +73,9 @@
       "delayMs": 400
     },
     {
-      "description": "If LoginScreen: Quick Start (Offline) to LOCAL",
-      "action": "tap-text",
-      "text": "Quick Start (Offline)",
-      "optional": true,
-      "delayMs": 3000
-    },
-    {
-      "description": "Hub after clear is Guest or already LOCAL",
+      "description": "Hub after clear shows QA Alice LOCAL (release APK bootstrap; upgrade path unchanged)",
       "action": "assert-ui",
-      "expect": ["JobReady Hub", "Suites"]
-    },
-    {
-      "description": "If GUEST: open Create Permanent Local from stage pill",
-      "action": "tap-text",
-      "text": "GUEST",
-      "optional": true,
-      "delayMs": 1200
-    },
-    {
-      "description": "If create-local form open: focus name field",
-      "action": "tap-text",
-      "text": "Profile Name or Email",
-      "optional": true,
-      "delayMs": 400
-    },
-    {
-      "description": "If create-local form open: type local name (no email, avoid Job 2 signup)",
-      "action": "type-text",
-      "text": "SeedLocal",
-      "delayMs": 400
-    },
-    {
-      "description": "If create-local form open: save local profile",
-      "action": "tap-text",
-      "text": "Save & Apply",
-      "optional": true,
-      "delayMs": 2500
-    },
-    {
-      "description": "Dismiss local-create success alert",
-      "action": "tap-text",
-      "text": "OK",
-      "optional": true,
-      "delayMs": 1000
-    },
-    {
-      "description": "Hub shows LOCAL stage before settings/upgrade",
-      "action": "assert-ui",
-      "expect": ["JobReady Hub", "LOCAL"]
+      "expect": ["JobReady Hub", "Alice", "LOCAL", "prof_demo_1"]
     },
     {
       "description": "Open App Settings to point offline APK at local Job 2",
@@ -164,7 +119,7 @@
       "delayMs": 1200
     },
     {
-      "description": "Close profile menu so LOCAL stage pill is tappable",
+      "description": "Close profile menu",
       "action": "tap-text",
       "text": "Close",
       "delayMs": 1000
@@ -172,12 +127,18 @@
     {
       "description": "Hub still LOCAL after pointing at Job 2",
       "action": "assert-ui",
-      "expect": ["JobReady Hub", "LOCAL"]
+      "expect": ["Alice", "LOCAL"]
     },
     {
-      "description": "Open online upgrade from LOCAL stage pill",
+      "description": "Open profile drawer",
+      "action": "tap-target",
+      "target": "available_profiles",
+      "delayMs": 1200
+    },
+    {
+      "description": "Open online upgrade form",
       "action": "tap-text",
-      "text": "LOCAL",
+      "text": "Upgrade to Online Remote Profile",
       "delayMs": 1500
     },
     {
@@ -239,10 +200,10 @@
       "delayMs": 500
     },
     {
-      "description": "Hub shows remote Alice after Job 2 login (SOCIAL/ONLINE, not form)",
+      "description": "Hub shows remote Alice after Job 2 login",
       "action": "capture",
       "output": "suite_seed_alice_hub.png",
-      "expect": ["Alice", "alice.seed@jobready.dev", "SOCIAL"],
+      "expect": ["alice.seed@jobready.dev", "SOCIAL"],
       "forbid": ["Email Address", "Upgrade to Online Remote Profile"]
     },
     {

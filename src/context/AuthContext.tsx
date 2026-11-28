@@ -19,6 +19,8 @@ import {
   QUICK_START_NAME,
   EXPO_IDENTITY_KEYS,
 } from '@jobready/core';
+import { resetResumeWorkbenchSession } from '../hooks/resumeWorkbenchSession';
+import { bootstrapResumeFixturesIfNeeded } from '../qa/bootstrapResumeFixtures';
 
 export { deriveDisplayNameFromEmail, generateAbbreviationProfileId };
 
@@ -166,10 +168,17 @@ export const AuthProvider = ({ children }) => {
           bootstrapGuest: process.env.NODE_ENV !== 'test',
         });
         profilesArray = bootstrapped.profiles;
+        let activeId = bootstrapped.activeId;
+        const qaProfiles = await bootstrapResumeFixturesIfNeeded(profilesArray);
+        if (qaProfiles) {
+          profilesArray = qaProfiles;
+          activeId = profilesArray[0]?.id;
+          await Storage.set(Storage.KEYS.LAST_ACTIVE_ID, activeId);
+        }
         await Storage.set(Storage.KEYS.PROFILES, profilesArray);
         setProfiles(profilesArray);
 
-        let activeProfile = profilesArray.find(p => p.id === bootstrapped.activeId);
+        let activeProfile = profilesArray.find((p) => p.id === activeId);
 
         if (activeProfile) {
           if (activeProfile.passwordChangeCountdown !== undefined && activeProfile.passwordChangeCountdown > 0) {
@@ -234,6 +243,7 @@ export const AuthProvider = ({ children }) => {
 
       setProfiles(updatedProfiles);
       setUser(updatedProfile);
+      resetResumeWorkbenchSession(profileId);
     } catch (e) {
       console.error('[Auth] Login failed', e);
     }

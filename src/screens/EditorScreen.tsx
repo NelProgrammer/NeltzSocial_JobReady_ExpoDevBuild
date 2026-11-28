@@ -14,7 +14,9 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useThemeContext } from '../context/ThemeContext';
 import { createMockResumeData } from '../testing/testUtils';
+import { buildCareerJsonBackup, careerJsonBackupFileName } from '@jobready/core';
 import ExportActionModal from '../components/export/ExportActionModal';
+import ResumePipelineFooter from '../components/resume/ResumePipelineFooter';
 
 const Tab = createMaterialTopTabNavigator();
 
@@ -40,8 +42,8 @@ const EditorScreen: React.FC<EditorScreenProps> = ({ route, navigation }) => {
 
   const downloadJsonBackup = async () => {
     try {
-      const body = JSON.stringify(resumeData ?? {}, null, 2);
-      const fileName = `JobReady_CareerData_Backup_${Date.now()}.json`;
+      const body = buildCareerJsonBackup(resumeData ?? {});
+      const fileName = careerJsonBackupFileName();
       const fileUri = `${FileSystem.cacheDirectory}${fileName}`;
       await FileSystem.writeAsStringAsync(fileUri, body);
       setBackupUri(fileUri);
@@ -164,27 +166,13 @@ const EditorScreen: React.FC<EditorScreenProps> = ({ route, navigation }) => {
         </Tab.Navigator>
       </View>
 
-      {/* Persistent Sticky Footer Card */}
-      <View style={[styles.footerCard, { backgroundColor: theme.bgDark, borderColor: theme.border, height: 56 + Math.max(insets.bottom, 0), paddingBottom: Math.max(insets.bottom, 4) }]}>
-        <TouchableOpacity
-          style={[styles.footerIconBtn, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
-          onPress={() => navigation.navigate('Hub')}
-          activeOpacity={0.7}
-          accessibilityLabel="JobReady Hub"
-          accessibilityRole="button"
-        >
-          <MaterialCommunityIcons name="home-outline" size={22} color={theme.textPrimary} />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={[styles.actionBtn, { backgroundColor: theme.accent }]} onPress={() => navigation.navigate('FieldsSelection')} activeOpacity={0.8}>
-          <Text style={{ color: '#fff', fontWeight: 'bold', fontSize: 13, marginRight: 6 }}>Configure Fields</Text>
-          <MaterialCommunityIcons name="arrow-right" size={18} color="#fff" />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={[styles.footerIconBtn, { backgroundColor: theme.bgSurface, borderColor: theme.border }]} onPress={() => setSettingsDialogVisible(true)} activeOpacity={0.7}>
-          <MaterialCommunityIcons name="cog-outline" size={22} color={theme.accent} />
-        </TouchableOpacity>
-      </View>
+      <ResumePipelineFooter
+        step="editor"
+        navigation={navigation}
+        theme={theme}
+        insets={insets}
+        onTrailingPress={() => setSettingsDialogVisible(true)}
+      />
 
       {/* Settings Gear Modal */}
       <Portal>

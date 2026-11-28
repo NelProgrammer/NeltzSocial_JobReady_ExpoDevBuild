@@ -7,6 +7,7 @@ import { ResumeProvider } from './src/context/ResumeContext';
 import HubScreen from './src/screens/HubScreen';
 import EditorScreen from './src/screens/EditorScreen';
 import FieldsSelectionScreen from './src/screens/FieldsSelectionScreen';
+import FormattingScreen from './src/screens/FormattingScreen';
 import PreviewScreen from './src/screens/PreviewScreen';
 import PDFWorkbenchScreen from './src/screens/PDFWorkbenchScreen';
 import LoginScreen from './src/screens/LoginScreen';
@@ -59,6 +60,11 @@ function NavigationStack() {
       <Stack.Screen
         name="FieldsSelection"
         component={FieldsSelectionScreen}
+        options={{ headerShown: false }}
+      />
+      <Stack.Screen
+        name="Formatting"
+        component={FormattingScreen}
         options={{ headerShown: false }}
       />
       <Stack.Screen

@@ -1,0 +1,64 @@
+{
+  "name": "Resume builder five-step pipeline",
+  "description": "Career Data → Field Visibility → Formatting & Layout → Resume Preview (current workspace APK only).",
+  "steps": [
+    {
+      "description": "Return to Hub",
+      "action": "tap-target",
+      "target": "footer_home",
+      "delayMs": 1000
+    },
+    {
+      "description": "Hub is showing",
+      "action": "assert-ui",
+      "expect": ["JobReady Hub"]
+    },
+    {
+      "description": "Tap Resume Builder from Hub",
+      "action": "tap-target",
+      "target": "resumebuilder",
+      "delayMs": 1500
+    },
+    {
+      "description": "Career Data opened",
+      "action": "assert-ui",
+      "expect": ["Career Data"]
+    },
+    {
+      "description": "Next: Field Visibility",
+      "action": "tap-target",
+      "target": "field_visibility_btn",
+      "delayMs": 1500
+    },
+    {
+      "description": "Field Visibility screen",
+      "action": "capture",
+      "output": "pipeline_step2_field_visibility.png",
+      "expect": ["Field Visibility"]
+    },
+    {
+      "description": "Next: Formatting & Layout",
+      "action": "tap-target",
+      "target": "formatting_btn",
+      "delayMs": 1500
+    },
+    {
+      "description": "Formatting & Layout screen",
+      "action": "capture",
+      "output": "pipeline_step3_formatting.png",
+      "expect": ["Formatting & Layout"]
+    },
+    {
+      "description": "Next: Resume Preview",
+      "action": "tap-target",
+      "target": "resume_preview_btn",
+      "delayMs": 2000
+    },
+    {
+      "description": "Resume Preview screen",
+      "action": "capture",
+      "output": "pipeline_step4_preview.png",
+      "expect": ["Resume Preview"]
+    }
+  ]
+}
