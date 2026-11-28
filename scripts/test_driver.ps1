@@ -428,7 +428,7 @@ function Invoke-ClearApp([string]$targetDev, [string]$pkg) {
     }
     Start-Sleep -Milliseconds 800
     cmd.exe /c "adb -s $targetDev shell monkey -p $pkg -c android.intent.category.LAUNCHER 1 >nul 2>&1"
-    Start-Sleep -Milliseconds 3500
+    Start-Sleep -Milliseconds 5500
     Dismiss-ExitIfPresent $targetDev
     Write-Host "  [OK] App cleared and relaunched." -ForegroundColor Green
 }
@@ -672,7 +672,7 @@ if ($suiteJson.skipLaunch -ne $true) {
     Start-Sleep -Milliseconds 400
     Write-Host "Bringing $targetPkg to foreground..." -ForegroundColor DarkGray
     cmd.exe /c "adb -s $Device shell monkey -p $targetPkg -c android.intent.category.LAUNCHER 1 >nul 2>&1"
-    Start-Sleep -Milliseconds 2500
+    Start-Sleep -Milliseconds 4500
     Dismiss-ExitIfPresent $Device
 }
 
