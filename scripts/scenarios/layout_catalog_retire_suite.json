@@ -1,0 +1,20 @@
+{
+  "name": "Layout catalog retirement smoke",
+  "description": "Preview opens with bundled catalog; retired ids are not on strip (Core unit tests cover successor migration).",
+  "package": "com.neltzsocial.jobready.offline",
+  "skipLaunch": true,
+  "steps": [
+    { "description": "Clean launch", "action": "clear-app", "delayMs": 800 },
+    { "description": "Dismiss exit dialog", "action": "dismiss-exit", "delayMs": 400 },
+    { "description": "Bootstrap paint", "action": "wait", "delayMs": 8000 },
+    { "description": "Hub ready", "action": "assert-ui", "expect": ["JobReady Hub", "Resume Builder"] },
+    { "description": "Open Resume Builder", "action": "tap-target", "target": "resumebuilder", "delayMs": 2000 },
+    { "description": "Field Visibility", "action": "tap-target", "target": "field_visibility_btn", "delayMs": 1200 },
+    { "description": "Formatting & Layout", "action": "tap-target", "target": "formatting_btn", "delayMs": 1200 },
+    { "description": "Resume Preview", "action": "tap-target", "target": "resume_preview_btn", "delayMs": 2500 },
+    { "description": "Builtin strip visible", "action": "assert-ui", "expect": ["Resume Preview", "Professional"] },
+    { "description": "Settings catalog", "action": "tap-accessibility", "target": "Settings", "delayMs": 900 },
+    { "description": "No crash in settings", "action": "assert-ui", "expect": ["Preview Settings", "Modern"] },
+    { "description": "Close settings", "action": "tap-ui", "target": "Close Settings", "delayMs": 600 }
+  ]
+}

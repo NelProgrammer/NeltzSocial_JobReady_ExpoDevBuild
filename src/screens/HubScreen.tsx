@@ -6,6 +6,7 @@ import { useNavigation, NavigationProp } from '@react-navigation/native';
 import { AuthContext } from '../context/AuthContext';
 import { ResumeContext } from '../context/ResumeContext';
 import { Storage } from '../utils/storage';
+import { profileLoginName, profileTypeIcon, profileConnectivityLabel, isServerProfile } from '@jobready/core';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -42,7 +43,8 @@ const HubScreen: React.FC<any> = ({ route }: any) => {
   const netInfo = useNetInfo();
   const isConnected = netInfo.isConnected ?? true;
   const authCtx = useContext(AuthContext) as any;
-  const { user, logout, deleteProfile, profiles, login, createProfile, changeProfilePassword, backendUrl, setCustomBackendUrl } = authCtx;
+  const { user, logout, deleteProfile, profiles, listedProfiles, login, createProfile, changeProfilePassword, backendUrl, setCustomBackendUrl, renameProfile } = authCtx;
+  const recentProfiles = listedProfiles || profiles;
   const { meta } = useContext(ResumeContext) as any;
 
   // Sync Server URL Settings State
@@ -100,10 +102,28 @@ const HubScreen: React.FC<any> = ({ route }: any) => {
 
   // Profile Upgrade & Account Settings Modal State
   const [modalVisible, setModalVisible] = useState(false);
-  const [mode, setMode] = useState<'VIEW' | 'CREATE_LOCAL' | 'UPGRADE_ONLINE' | 'LINK_SOCIAL' | 'CHANGE_PASSWORD' | 'RENAME' | 'SETTINGS'>('VIEW');
+  const [mode, setMode] = useState<'VIEW' | 'CREATE_LOCAL' | 'UPGRADE_LOCAL' | 'UPGRADE_ONLINE' | 'LINK_SOCIAL' | 'CHANGE_PASSWORD' | 'RENAME' | 'SETTINGS'>('VIEW');
   const [inputName, setInputName] = useState('');
   const [inputEmail, setInputEmail] = useState('');
   const [inputPassword, setInputPassword] = useState('');
+  useEffect(() => {
+    if (mode !== 'RENAME' && mode !== 'CREATE_LOCAL' && mode !== 'UPGRADE_LOCAL') return;
+    const timer = setTimeout(() => {
+      const taken = (profiles || []).filter((p: any) => p.id !== user?.id).map((p: any) => profileLoginName(p));
+      setInputName((current) => {
+        const base = String(current || '').replace(/\s+/g, '_');
+        if (!base || !taken.includes(base)) return base;
+        let n = 2;
+        let candidate = `${base}_${String(n).padStart(3, '0')}`;
+        while (taken.includes(candidate)) {
+          n += 1;
+          candidate = `${base}_${String(n).padStart(3, '0')}`;
+        }
+        return candidate;
+      });
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [inputName, mode, profiles, user?.id]);
   const [newPassword, setNewPassword] = useState('');
   const [visibleCount, setVisibleCount] = useState(7);
   const [scrollSpeed, setScrollSpeed] = useState(2);
@@ -253,15 +273,49 @@ const HubScreen: React.FC<any> = ({ route }: any) => {
           Alert.alert('Error', 'Please enter a valid display name');
           return;
         }
-        await authCtx.renameProfile(user.id, inputName.trim());
-        Alert.alert('Success', 'Profile name updated successfully!');
-      } else if (mode === 'CREATE_LOCAL') {
-        if (!inputName.trim()) {
-          Alert.alert('Error', 'Please enter a profile name or email');
+        const result = await authCtx.renameProfile(user.id, inputName.trim(), inputPassword.trim() || undefined);
+        if (result?.error) {
+          Alert.alert('Error', result.error);
           return;
         }
-        const email = inputName.includes('@') ? inputName.trim() : '';
-        await createProfile(inputName.trim(), {}, { email, password: inputPassword.trim() || undefined });
+        setModalVisible(false);
+        setMode('VIEW');
+        Alert.alert('Success', 'Profile renamed.');
+      } else if (mode === 'UPGRADE_LOCAL') {
+        if (!inputName.trim()) {
+          Alert.alert('Error', 'Please enter a login name');
+          return;
+        }
+        const typed = inputPassword.trim();
+        const result = await renameProfile(user.id, inputName.trim(), typed || undefined);
+        if (result?.error) {
+          if (!typed) {
+            Alert.alert('Upgrade to Local', 'Enter a password, or leave it empty to use the date of birth.');
+            return;
+          }
+          Alert.alert('Error', result.error);
+          return;
+        }
+        if (typed && result?.password && typed !== result.password) {
+          await changeProfilePassword(user.id, typed);
+        }
+        setInputPassword('');
+        setModalVisible(false);
+        setMode('VIEW');
+        Alert.alert('Success', 'Upgraded to Local.');
+      } else if (mode === 'CREATE_LOCAL') {
+        if (!inputName.trim()) {
+          Alert.alert('Error', 'Please enter a login name');
+          return;
+        }
+        if (!inputPassword.trim()) {
+          Alert.alert('Error', 'Enter a password.');
+          return;
+        }
+        await createProfile(inputName.trim(), { local: true }, { password: inputPassword.trim() });
+        setInputPassword('');
+        setModalVisible(false);
+        setMode('VIEW');
         Alert.alert('Success', 'Local Profile created successfully!');
       } else if (mode === 'UPGRADE_ONLINE') {
         if (!inputEmail.trim() || !inputPassword.trim()) {
@@ -359,7 +413,7 @@ const HubScreen: React.FC<any> = ({ route }: any) => {
               <Avatar.Text size={46} label={getInitials(user?.name)} style={[styles.avatarFallback, { backgroundColor: activeTheme.accent }]} />
             )}
             <View style={styles.userInfoTextCol}>
-              <Text variant="headlineSmall" style={styles.userNameText}>{user?.name || 'Guest'}</Text>
+              <Text variant="headlineSmall" style={styles.userNameText}>{user?.name || 'Guest Profile'}</Text>
               <Text variant="bodyMedium" style={styles.userEmailText}>{user?.email || (user?.isGuest ? 'Guest Sandbox Session' : `ID: ${user?.id}`)}</Text>
             </View>
           </TouchableOpacity>
@@ -370,7 +424,7 @@ const HubScreen: React.FC<any> = ({ route }: any) => {
               style={[styles.stagePill, { borderColor: stageInfo.color, backgroundColor: `${stageInfo.color}15` }]}
               onPress={() => {
                 if (user?.isGuest) {
-                  setMode('CREATE_LOCAL');
+                  setMode('UPGRADE_LOCAL');
                   setModalVisible(true);
                 } else if (user?.isLocal) {
                   setMode('UPGRADE_ONLINE');
@@ -593,7 +647,7 @@ const HubScreen: React.FC<any> = ({ route }: any) => {
               );
             })()}
 
-            <AppCard title="Resume Builder" description="Professional templates & South African context features." icon="file-document-edit" color={activeTheme.accent} onPress={() => navigation.navigate('Editor')} />
+            <AppCard title="Resume Builder" description="Professional templates & South African context features." icon="file-document-edit" color={activeTheme.accent} onPress={() => navigation.navigate('Login', { openCareerData: true })} />
             <AppCard title="PDF Workbench" description="Merge documents, split pages, and reorder files." icon="file-pdf-box" color="#f59e0b" onPress={() => navigation.navigate('PDFWorkbench')} />
           </ScrollView>
         </Surface>
@@ -696,11 +750,12 @@ const HubScreen: React.FC<any> = ({ route }: any) => {
           {/* Header Bar with Title, Expand Button & Gear Settings Toggle */}
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 12 }}>
             <Text style={{ color: '#fff', fontSize: 15, fontWeight: 'bold', flex: 1 }} numberOfLines={1}>
-              {mode === 'VIEW' ? `Profile: ${user?.name || 'Guest'}` 
+              {mode === 'VIEW' ? `Profile: ${user?.name || 'Guest Profile'}` 
                : mode === 'SETTINGS' ? 'App Settings & Themes'
-               : mode === 'RENAME' ? 'Rename Display Name'
-               : mode === 'CREATE_LOCAL' ? 'Create Permanent Local Profile' 
-               : mode === 'UPGRADE_ONLINE' ? 'Upgrade to Online Remote Profile' 
+               : mode === 'RENAME' ? 'Rename Profile'
+               : mode === 'CREATE_LOCAL' ? 'Create Local Profile'
+               : mode === 'UPGRADE_LOCAL' ? 'Upgrade to Local'
+               : mode === 'UPGRADE_ONLINE' ? 'Upgrade to Online' 
                : mode === 'CHANGE_PASSWORD' ? 'Change Security Password'
                : 'Account Settings'}
             </Text>
@@ -955,22 +1010,30 @@ const HubScreen: React.FC<any> = ({ route }: any) => {
 
                 {/* Upgrade & Management Actions */}
                 {user?.isGuest && (
-                  <Button mode="contained" buttonColor="#10b981" style={{ marginBottom: 8 }} labelStyle={{ fontSize: 12 }} onPress={() => { setInputName(user?.name || ''); setMode('CREATE_LOCAL'); }}>
-                    Upgrade to Permanent Local Profile
+                  <Button mode="contained" buttonColor="#10b981" style={{ marginBottom: 8 }} labelStyle={{ fontSize: 12 }} onPress={() => { setInputName(profileLoginName(user) || ''); setMode('UPGRADE_LOCAL'); }}>
+                    Upgrade to Local
                   </Button>
                 )}
 
                 {user && !user.isGuest && (
-                  <Button mode="contained" buttonColor="#6366f1" style={{ marginBottom: 8 }} labelStyle={{ fontSize: 12 }} onPress={() => { setInputName(user?.name || ''); setMode('RENAME'); }}>
-                    Rename Display Name
+                  <Button mode="contained" buttonColor="#6366f1" style={{ marginBottom: 8 }} labelStyle={{ fontSize: 12 }} onPress={() => { setInputName(profileLoginName(user) || ''); setMode('RENAME'); }}>
+                    Rename Profile
                   </Button>
                 )}
 
+                <Button mode="outlined" textColor="#cbd5e1" style={{ marginBottom: 8 }} labelStyle={{ fontSize: 12 }} onPress={() => { setInputName(''); setInputPassword(''); setMode('CREATE_LOCAL'); }}>
+                  Create Local Profile
+                </Button>
+
                 {user && !user.isGuest && user.isLocal && (
                   <Button mode="contained" buttonColor="#3b82f6" style={{ marginBottom: 8 }} labelStyle={{ fontSize: 12 }} onPress={() => setMode('UPGRADE_ONLINE')}>
-                    Upgrade to Online Remote Profile
+                    Upgrade to Online
                   </Button>
                 )}
+
+                <Button mode="outlined" textColor="#cbd5e1" style={{ marginBottom: 8 }} labelStyle={{ fontSize: 12 }} onPress={() => { setModalVisible(false); navigation.navigate('Login', { openCareerData: false, socialLink: true }); }}>
+                  Link to Social
+                </Button>
 
                 {user && !user.isGuest && (
                   <Button mode="outlined" textColor="#cbd5e1" style={{ marginBottom: 8 }} labelStyle={{ fontSize: 12 }} onPress={() => setMode('CHANGE_PASSWORD')}>
@@ -1011,7 +1074,7 @@ const HubScreen: React.FC<any> = ({ route }: any) => {
 
                 {/* Profile Switcher Header */}
                 <Text style={{ color: '#fff', fontWeight: 'bold', marginTop: 8, marginBottom: 4, fontSize: 12 }}>
-                  Available Profiles ({profiles.length}):
+                  Available Profiles ({recentProfiles.length}):
                 </Text>
 
                 {/* Scroll Up Arrow Indicator with Tap Handler */}
@@ -1030,11 +1093,16 @@ const HubScreen: React.FC<any> = ({ route }: any) => {
                   onScroll={handleScroll}
                   scrollEventThrottle={16}
                 >
-                  {profiles.map((p: any) => (
+                  {recentProfiles.map((p: any) => (
                     <TouchableOpacity
                       key={p.id}
                       style={[styles.profileRow, p.id === user?.id && styles.activeProfileRow]}
                       onPress={async () => {
+                        if (isServerProfile(p) && !p.accessToken) {
+                          setModalVisible(false);
+                          navigation.navigate('Login', { openCareerData: false, reactivateProfileId: p.id });
+                          return;
+                        }
                         await login(p.id);
                         setModalVisible(false);
                       }}
@@ -1044,7 +1112,7 @@ const HubScreen: React.FC<any> = ({ route }: any) => {
                           {p.name} {p.id === user?.id ? '(Active)' : ''}
                         </Text>
                         <Text style={{ color: '#94a3b8', fontSize: 10 }}>
-                          {p.isGuest ? 'GUEST' : p.isLocal ? 'LOCAL' : 'ONLINE'}
+                          {profileTypeIcon(p).toUpperCase()}{profileConnectivityLabel(p, isConnected) ? ` · ${profileConnectivityLabel(p, isConnected)}` : ''}
                         </Text>
                       </View>
 
@@ -1086,29 +1154,55 @@ const HubScreen: React.FC<any> = ({ route }: any) => {
             ) : mode === 'RENAME' ? (
               <View>
                 <TextInput
-                  label="New Display Name"
-                  placeholder="Enter new display name"
+                  label="Login name"
+                  placeholder="Display name, spaces become underscores"
                   value={inputName}
-                  onChangeText={setInputName}
+                  onChangeText={(text) => setInputName(text.replace(/\s+/g, '_'))}
+                  onBlur={() => {
+                    const taken = (profiles || []).filter((p: any) => p.id !== user?.id).map((p: any) => profileLoginName(p));
+                    setInputName((current) => {
+                      const base = current.replace(/\s+/g, '_');
+                      if (!taken.includes(base)) return base;
+                      let n = 2;
+                      let candidate = `${base}_${String(n).padStart(3, '0')}`;
+                      while (taken.includes(candidate)) {
+                        n += 1;
+                        candidate = `${base}_${String(n).padStart(3, '0')}`;
+                      }
+                      return candidate;
+                    });
+                  }}
                   mode="outlined"
                   style={{ marginBottom: 10, backgroundColor: '#0f172a' }}
                   textColor="#fff"
                 />
+                {!user?.password && (
+                  <TextInput
+                    label="Password"
+                    placeholder="Enter Date of Birth (YYYYMMDD, e.g. 19940101)"
+                    secureTextEntry
+                    value={inputPassword}
+                    onChangeText={setInputPassword}
+                    mode="outlined"
+                    style={{ marginBottom: 10, backgroundColor: '#0f172a' }}
+                    textColor="#fff"
+                  />
+                )}
               </View>
-            ) : mode === 'CREATE_LOCAL' ? (
+            ) : mode === 'CREATE_LOCAL' || mode === 'UPGRADE_LOCAL' ? (
               <View>
                 <TextInput
-                  label="Profile Name or Email"
-                  placeholder="e.g. sipho.nkosi@example.com"
+                  label="Login name"
+                  placeholder="Display name, spaces become underscores"
                   value={inputName}
-                  onChangeText={setInputName}
+                  onChangeText={(text) => setInputName(text.replace(/\s+/g, '_'))}
                   mode="outlined"
                   style={{ marginBottom: 10, backgroundColor: '#0f172a' }}
                   textColor="#fff"
                 />
                 <TextInput
                   label="Password"
-                  placeholder="Enter Password"
+                  placeholder={mode === 'UPGRADE_LOCAL' ? 'Password, or leave empty for date of birth' : 'Password'}
                   secureTextEntry
                   value={inputPassword}
                   onChangeText={setInputPassword}

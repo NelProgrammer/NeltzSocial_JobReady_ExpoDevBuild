@@ -12,7 +12,8 @@ import {
   getResumeWorkbenchSession,
   setResumeWorkbenchSession,
 } from '../hooks/resumeWorkbenchSession';
-import ResumePipelineFooter from '../components/resume/ResumePipelineFooter';
+import ResumePipelineFooter, { PIPELINE_FOOTER_BODY_CLEARANCE } from '../components/resume/ResumePipelineFooter';
+import ResumePipelineRoadmap from '../components/resume/ResumePipelineRoadmap';
 
 type FormattingScreenProps = {
   navigation?: any;
@@ -53,14 +54,15 @@ const FormattingScreen: React.FC<FormattingScreenProps> = ({ navigation }) => {
   }, [configurations, selectedConfigId]);
 
   useEffect(() => {
-    if (selectedConfigId !== 'targeted_sales' || !resumeData?.visibility) return;
+    const overlayVis = uiSettings?.visibility_flags || uiSettings?.visibility;
+    if (selectedConfigId !== 'targeted_sales' || !overlayVis || !Object.keys(overlayVis).length) return;
     const next = {
       ...activeConfig,
-      visibility: { ...resumeData.visibility, ...(activeConfig.visibility || {}) },
+      visibility: { ...overlayVis, ...(activeConfig.visibility || {}) },
     };
     persistCompileConfig(next, next.visibility);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedConfigId, resumeData?.visibility]);
+  }, [selectedConfigId, uiSettings?.visibility_flags, uiSettings?.visibility]);
 
   const persistCompileConfig = (config: ResumeConfiguration, visMap?: Record<string, boolean>) => {
     const isMainConfig = config.configType === 'main';
@@ -111,6 +113,15 @@ const FormattingScreen: React.FC<FormattingScreenProps> = ({ navigation }) => {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.bgDark, paddingTop: Math.max(insets.top, 16) + 8 }]}>
+      <ResumePipelineRoadmap
+        activeStep="formatting"
+        theme={theme}
+        onNavigate={(id) => {
+          const routes: Record<string, string> = { editor: 'Editor', visibility: 'FieldsSelection', preview: 'Preview' };
+          if (id === 'export') navigation.navigate('Preview', { focusExport: true });
+          else if (routes[id]) navigation.navigate(routes[id]);
+        }}
+      />
       <View style={[styles.headerBanner, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
         <View style={styles.headerRow}>
           <TouchableOpacity
@@ -152,7 +163,7 @@ const FormattingScreen: React.FC<FormattingScreenProps> = ({ navigation }) => {
       <View
         style={[
           styles.bodyCard,
-          { backgroundColor: theme.bgSurface, borderColor: theme.border, marginBottom: 60 + Math.max(insets.bottom, 0) },
+          { backgroundColor: theme.bgSurface, borderColor: theme.border, marginBottom: PIPELINE_FOOTER_BODY_CLEARANCE + Math.max(insets.bottom, 0) },
         ]}
       >
         <FormattingTab

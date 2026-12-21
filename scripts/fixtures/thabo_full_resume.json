@@ -30,7 +30,7 @@
       }
     ],
     "languages": [
-      { "Language": "isiZulu", "proficiency": "Native / Bilingual", "visible": true },
+      { "Language": "isiZulu", "proficiency": "Native", "visible": true },
       { "Language": "English", "proficiency": "Fluent", "visible": true }
     ]
   },

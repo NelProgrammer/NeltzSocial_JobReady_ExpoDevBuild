@@ -9,7 +9,7 @@ import { AuthContext } from '../context/AuthContext';
 import { useThemeContext } from '../context/ThemeContext';
 import { CompositeAddressItem } from '../types/resume';
 import { getPlacesByPostalCode, searchPlaces, searchBySuburb, searchByCity, SAPlace } from '../utils/postalCodeLookup';
-import { STREET_ADDRESS_FIELDS } from '@jobready/core';
+import { LANGUAGE_PROFICIENCY_LEVELS, normalizeLanguageProficiency, STREET_ADDRESS_FIELDS, dobPasswordYyyymmdd } from '@jobready/core';
 import languagesData from '../../assets/data/languages.json';
 
 interface PersonalDetailsProps {
@@ -42,13 +42,10 @@ const PROVINCES = [
     { label: 'Other / International', value: 'Other' }
 ];
 
-const PROFICIENCY_LEVELS = [
-    { label: 'Basic', value: 'Basic' },
-    { label: 'Conversational', value: 'Conversational' },
-    { label: 'Professional Working', value: 'Professional Working' },
-    { label: 'Fluent', value: 'Fluent' },
-    { label: 'Native / Bilingual', value: 'Native / Bilingual' }
-];
+const PROFICIENCY_LEVELS = LANGUAGE_PROFICIENCY_LEVELS.map((level) => ({
+    label: level,
+    value: level,
+}));
 
 const PersonalDetails: React.FC<PersonalDetailsProps> = ({ isEditMode = true }) => {
     const { resumeData, updateResumeData } = useContext(ResumeContext) as any;
@@ -81,6 +78,8 @@ const PersonalDetails: React.FC<PersonalDetailsProps> = ({ isEditMode = true }) 
         resumeData["professional summary"] || resumeData.professional_summary || resumeData.summary || ''
     );
     const [nationalities, setNationalities] = useState<any[]>([]);
+    const [dobAsk, setDobAsk] = useState('');
+    const [pendingUpgrade, setPendingUpgrade] = useState<any>(null);
 
     const updateProfessionalSummary = (text: string) => {
         if (!isEditMode) return;
@@ -118,17 +117,13 @@ const PersonalDetails: React.FC<PersonalDetailsProps> = ({ isEditMode = true }) 
 
         if (fn && fn.trim() && sn && sn.trim() && idNum && idNum.trim()) {
             const rawId = idNum.trim();
-            const dob = rawId.length >= 6 ? rawId.substring(0, 6) : '900101';
-            const yearPrefix = parseInt(dob.substring(0, 2), 10) > 30 ? '19' : '20';
-            const fullDob = `${yearPrefix}${dob}`;
-
-            autoUpgradeGuestToLocal({
-                firstName: fn,
-                middleName: mn,
-                surname: sn,
-                idNumber: rawId,
-                dob: fullDob
-            });
+            const fullDob = dobPasswordYyyymmdd(updatedPd.identity);
+            const payload = { firstName: fn, middleName: mn, surname: sn, idNumber: rawId };
+            if (!fullDob) {
+                setPendingUpgrade(payload);
+                return;
+            }
+            autoUpgradeGuestToLocal({ ...payload, dob: fullDob });
         }
     };
 
@@ -304,6 +299,28 @@ const PersonalDetails: React.FC<PersonalDetailsProps> = ({ isEditMode = true }) 
             extraScrollHeight={80}
             keyboardShouldPersistTaps="handled"
         >
+            {pendingUpgrade && (
+                <Card style={[styles.card, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
+                    <Card.Content>
+                        <Text style={{ color: '#fff', marginBottom: 8 }}>Enter Date of Birth (YYYYMMDD, e.g. 19940101)</Text>
+                        <TextInput
+                            label="Date of Birth"
+                            placeholder="Enter Date of Birth (YYYYMMDD, e.g. 19940101)"
+                            value={dobAsk}
+                            onChangeText={(text) => setDobAsk(text.replace(/\D/g, '').slice(0, 8))}
+                            keyboardType="number-pad"
+                            maxLength={8}
+                        />
+                        <Button mode="contained" style={{ marginTop: 8 }} onPress={() => {
+                            const dob = dobPasswordYyyymmdd({ dateOfBirth: dobAsk });
+                            if (!dob) return;
+                            updateField('identity', 'dateOfBirth', dob);
+                            autoUpgradeGuestToLocal({ ...pendingUpgrade, dob });
+                            setPendingUpgrade(null);
+                        }}>Save date of birth</Button>
+                    </Card.Content>
+                </Card>
+            )}
             {/* 1. Names Section */}
             <Card style={[styles.card, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
                 <TouchableOpacity onPress={() => toggleSection('Names')} activeOpacity={0.8}>
@@ -1021,6 +1038,16 @@ const PersonalDetails: React.FC<PersonalDetailsProps> = ({ isEditMode = true }) 
                             maxLength={identity.idType === 'Passport' ? 20 : 13}
                             editable={isEditMode}
                         />
+                        <TextInput
+                            label="Date of Birth (YYYYMMDD)"
+                            placeholder="19940101"
+                            value={identity.dateOfBirth || ''}
+                            onChangeText={(text) => updateField('identity', 'dateOfBirth', text.replace(/\D/g, '').slice(0, 8))}
+                            style={styles.input}
+                            keyboardType="number-pad"
+                            maxLength={8}
+                            editable={isEditMode}
+                        />
                     </Card.Content>
                 )}
             </Card>
@@ -1290,7 +1317,7 @@ const PersonalDetails: React.FC<PersonalDetailsProps> = ({ isEditMode = true }) 
                                         labelField="label"
                                         valueField="value"
                                         placeholder="Proficiency"
-                                        value={lang.proficiency || 'Basic'}
+                                        value={normalizeLanguageProficiency(lang.proficiency || 'Basic')}
                                         onChange={item => updateLanguage(index, 'proficiency', item.value)}
                                         disable={!isEditMode || !isLanguageSelected}
                                     />

@@ -1,6 +1,6 @@
 // @ts-nocheck
-import React, { useContext, useState, useEffect } from 'react';
-import { View, StyleSheet, Alert, ScrollView, TouchableOpacity } from 'react-native';
+import React, { useContext, useState, useEffect, useRef, useMemo } from 'react';
+import { View, StyleSheet, Alert, ScrollView, TouchableOpacity, Platform, useWindowDimensions } from 'react-native';
 import { Button, Appbar, Text, Card, Portal, Modal, Switch } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { shareAsync } from 'expo-sharing';
@@ -13,35 +13,89 @@ import { VIGNETTE_CSS } from '../constants/VignetteStyles';
 import SmartPreviewer from '../components/preview/SmartPreviewer';
 import ExportActionModal from '../components/export/ExportActionModal';
 import { generateExportFileName } from '../services/ExportEngineService';
-import { compileResume, CompiledResumeDocument, compiledResumePlainText } from '@jobready/core';
+import {
+    compileResume,
+    compiledResumePlainText,
+    renderLayoutFromSettings,
+    renderLayoutOptionsForPreview,
+    renderLayoutOptionsForExport,
+    previewViewerRefreshToken,
+    getBundledLayoutCatalog,
+    listSelectableLayouts,
+    normalizeLayoutStripIds,
+    resolvePreviewLayoutStripIds,
+    resolveLayoutManifest,
+    findLayoutInCatalog,
+    mergeCatalogWithCustom,
+    mergeLayoutCatalogs,
+    validateLayoutCatalog,
+    cyclePreviewFitMode,
+    normalizePreviewFitMode,
+    cyclePageMarginPreset,
+    toggleLayoutStripPin,
+    mergeFormatSwitchBag,
+    pageMarginSidesFromFormatSwitches,
+    DEFAULT_PAGE_MARGIN_PX,
+    previewFitModeIcon,
+    previewFitCycleTooltip,
+    previewMarkupModeIcon,
+    previewMarkupToggleTooltip,
+    previewExportBlockedByMarkup,
+    pageMarginCycleTooltip,
+    pageMarginPresetGlyph,
+    footerBadgeForFit,
+    footerBadgeForMargin,
+    resolveFooterLabelMode,
+    footerShowsTwoLines,
+    pageMarginSidesLinked,
+    PREVIEW_FOOTER_LABEL_MODES,
+} from '@jobready/core';
+import { AuthContext } from '../context/AuthContext';
 import { printResume } from '../platform/printResume';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Device from 'expo-device';
-import ResumePipelineFooter from '../components/resume/ResumePipelineFooter';
+import ResumePipelineFooter, { PIPELINE_FOOTER_BODY_CLEARANCE } from '../components/resume/ResumePipelineFooter';
+import ResumePipelineRoadmap from '../components/resume/ResumePipelineRoadmap';
+import type { ResumePipelineStep } from '../components/resume/pipelineSteps';
+import { MOBILE_EXPORT_FORMAT_OPTIONS } from '../components/resume/exportFormatOptions';
 
-const DEFAULT_RESUME_LAYOUTS = ['professional', 'modern', 'minimalist', 'chronological', 'functional'];
+const BUNDLED_CATALOG = getBundledLayoutCatalog();
 
-function resolveLayoutStripIds(uiSettings) {
-    const pinned = uiSettings?.layoutStripIds;
-    if (Array.isArray(pinned) && pinned.length > 0) {
-        return pinned.filter((id) => DEFAULT_RESUME_LAYOUTS.includes(id));
-    }
-    return DEFAULT_RESUME_LAYOUTS;
+function layoutDisplayName(catalog, id) {
+    return findLayoutInCatalog(catalog, id)?.displayName || id;
 }
 
-const PreviewScreen = ({ navigation }) => {
-    const { resumeData, updateResumeData, uiSettings, updateUiSettings } = useContext(ResumeContext);
+function resolveLayoutStripIds(uiSettings, catalog) {
+    return normalizeLayoutStripIds(uiSettings?.layoutStripIds, catalog);
+}
+
+const PreviewScreen = ({ navigation, route }) => {
+    const exportFocus = route?.params?.focusExport === true;
+    const pipelineStep: ResumePipelineStep = exportFocus ? 'export' : 'preview';
+    const { resumeData, updateResumeData, uiSettings, patchSessionUiSettings, updateUiSettings } = useContext(ResumeContext);
+    const { user, backendUrl } = useContext(AuthContext);
+    const [remoteCatalog, setRemoteCatalog] = useState(null);
     const { theme } = useThemeContext();
     const [loading, setLoading] = useState(false);
-    const [exportFormat, setExportFormat] = useState('pdf');
+    const [exportFormat, setExportFormat] = useState(() => uiSettings?.previewExportFormat || 'pdf');
     const [previewUri, setPreviewUri] = useState(null);
     const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
     // Viewer Control State (Matching PDF Workbench)
-    const [fitMode, setFitMode] = useState('a4'); // 'a4', 'page', 'width'
+    const fitMode = normalizePreviewFitMode(uiSettings?.previewFitMode);
+    const previewShowMarkup = uiSettings?.previewShowMarkup === true;
+    const formatBag = useMemo(() => mergeFormatSwitchBag(uiSettings || {}), [uiSettings]);
+    const pageMarginPreset = formatBag.pageMarginPreset || 'normal';
+    const pageMarginSides = useMemo(() => pageMarginSidesFromFormatSwitches(formatBag), [formatBag]);
     const [enableScroll, setEnableScroll] = useState(true);
     const [isFullScreenPreview, setIsFullScreenPreview] = useState(false);
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+    const [settingsSections, setSettingsSections] = useState({
+        layout: true,
+        margins: true,
+        viewer: false,
+        footer: false,
+    });
 
     // In-App Direct Export Modal State
     const [exportModalVisible, setExportModalVisible] = useState(false);
@@ -50,313 +104,316 @@ const PreviewScreen = ({ navigation }) => {
     const [modalFormat, setModalFormat] = useState('pdf');
 
     const insets = useSafeAreaInsets();
+    const { height: windowHeight } = useWindowDimensions();
+    const previewHostHeight = Math.max(440, Math.min(760, Math.floor(windowHeight * 0.52)));
 
-    // Layout State (Saved in UI Settings)
-    const currentLayout = uiSettings?.Layout || uiSettings?.["Document Settings"]?.Layout || 'professional';
+    useEffect(() => {
+        const token = user?.accessToken;
+        if (!token || !backendUrl) return;
+        fetch(`${backendUrl.replace(/\/$/, '')}/sync/layout_catalog`, {
+            headers: { Authorization: `Bearer ${token}` },
+        })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((c) => {
+                if (!c || !Array.isArray(c.layouts)) return;
+                if (validateLayoutCatalog(c).length > 0) return;
+                setRemoteCatalog(c);
+            })
+            .catch(() => {});
+    }, [user?.accessToken, backendUrl]);
 
-    const layoutStripIds = resolveLayoutStripIds(uiSettings);
+    const profileCatalog = useMemo(() => {
+        const base = mergeLayoutCatalogs(BUNDLED_CATALOG, remoteCatalog);
+        return mergeCatalogWithCustom(base, uiSettings?.custom_layouts);
+    }, [remoteCatalog, uiSettings?.custom_layouts]);
+    const selectableLayouts = listSelectableLayouts(profileCatalog);
+    const { manifest: activeManifest, migratedFromId } = resolveLayoutManifest(uiSettings, profileCatalog);
+    const currentManifestId = activeManifest.id;
+    const vignetteTheme =
+        activeManifest.themeToken ||
+        uiSettings?.previewThemeToken ||
+        uiSettings?.Layout ||
+        uiSettings?.['Document Settings']?.Layout ||
+        'professional';
 
-    const toggleStripLayout = (layoutId, enabled) => {
-        const base = new Set(layoutStripIds);
-        if (enabled) base.add(layoutId);
-        else base.delete(layoutId);
-        const next = DEFAULT_RESUME_LAYOUTS.filter((id) => base.has(id));
-        if (next.length === 0) return;
-        updateUiSettings({ ...(uiSettings || {}), layoutStripIds: next });
-    };
+    const previewMatchExport = uiSettings?.previewMatchExport !== false;
 
-    const changeLayout = (newLayout) => {
-        updateUiSettings({ 
-            ...uiSettings, 
-            Layout: newLayout,
-            "Document Settings": { 
-                ...(uiSettings?.["Document Settings"] || {}), 
-                Layout: newLayout 
-            } 
+    const previewUiSettings = useMemo(
+        () => ({
+            ...uiSettings,
+            format_switches: formatBag,
+            layoutManifestId: currentManifestId,
+            Layout: activeManifest.themeToken || activeManifest.id || uiSettings?.Layout || 'professional',
+        }),
+        [uiSettings, formatBag, currentManifestId, activeManifest.id, activeManifest.themeToken]
+    );
+
+    const patchFormatSwitches = (patch) => {
+        updateUiSettings?.({
+            ...(uiSettings || {}),
+            format_switches: { ...(uiSettings?.format_switches || {}), ...patch },
         });
     };
 
-    const generateHtml = () => {
-        if (!resumeData) return "<html><body><h1>No Data</h1></body></html>";
+    const pageMarginLinkSides = pageMarginSidesLinked(formatBag);
+    const footerLabelMode = resolveFooterLabelMode(uiSettings || {});
+    const fitFooterBadge = footerBadgeForFit(fitMode, footerLabelMode);
+    const marginFooterBadge = footerBadgeForMargin(pageMarginPreset, footerLabelMode);
+    const footerTwoLines = footerShowsTwoLines(uiSettings || {});
 
-        const Layout = uiSettings?.Layout || uiSettings?.["Document Settings"]?.Layout || 'professional';
-
-        const doc: CompiledResumeDocument = compileResume(resumeData, uiSettings);
-        const { header, summary, demographics = [], workExperience = [], education = {}, skills = { categories: [], displayFormat: 'bullet' }, languages = [], references = [], extraSections = [] } = doc;
-
-        const fullName = header.fullName || 'Job Applicant';
-        const contactSep = header.contactSeparator || '&bull;';
-        const isContactBullet = uiSettings?.ContactFormat === 'bullet';
-        const modernContacts = header.contactItems.map(c => c.displayString);
-        if (header.addressLine) {
-            modernContacts.push(`📍 ${header.addressLine}`);
+    const adjustPageMarginDelta = (side, delta) => {
+        const linked = side === 'all' || pageMarginLinkSides;
+        const clamp = (n) => Math.max(0, Math.min(120, n));
+        if (linked) {
+            const v = clamp(pageMarginSides.top + delta);
+            patchFormatSwitches({
+                pageMarginPreset: 'custom',
+                pageMarginLinkSides: true,
+                pageMarginTop: v,
+                pageMarginRight: v,
+                pageMarginBottom: v,
+                pageMarginLeft: v,
+            });
+            return;
         }
-
-        const formatContactsHtml = (contactsArr) => {
-            if (!contactsArr || contactsArr.length === 0) return '';
-            if (isContactBullet) {
-                return `<div class="contact-info" style="line-height: 1.6;">${contactsArr.map(c => `<div>&bull; ${c}</div>`).join('')}</div>`;
-            }
-            return `<div class="contact-info">${contactsArr.join(` &nbsp;${contactSep}&nbsp; `)}</div>`;
-        };
-
-        const sectionHeader = (title) => Layout === 'minimalist' ? `<h3 class="min-h3">${title.toUpperCase()}</h3>` : `<h3>${title}</h3>`;
-
-        // CSS Styles
-        const styles = `
-            ${VIGNETTE_CSS}
-            
-            body { 
-                font-family: 'Helvetica', sans-serif; 
-                color: #333; 
-                margin: 0; 
-                padding: 0; 
-                background: transparent; 
-            }
-            
-            /* Overwrite/Enhance Vignette Sheet for Mobile */
-            .vignette-sheet {
-                background: white;
-            }
-            
-            /* Professional Header */
-            .header-pro { border-bottom: 2px solid #2c3e50; padding-bottom: 20px; margin-bottom: 30px; }
-            .header-pro h1 { margin: 0; font-size: 32px; color: #2c3e50; text-transform: uppercase; letter-spacing: 2px; }
-            .header-pro .contact-info { margin-top: 10px; font-size: 14px; color: #555; }
-            
-            /* Modern Header */
-            .header-mod { background: #2c3e50; color: white; padding: 40px; margin: -40px -40px 30px -40px; }
-            .header-mod h1 { margin: 0; font-size: 36px; }
-            .header-mod .contact-info { color: #ecf0f1; margin-top: 10px; }
-
-            /* Minimalist Header */
-            .header-min { text-align: center; margin-bottom: 40px; }
-            .header-min h1 { margin: 0; font-size: 28px; font-weight: 300; border-bottom: 1px solid #ddd; padding-bottom: 10px; display: inline-block; }
-            .header-min .contact-info { margin-top: 15px; font-size: 12px; color: #777; }
-
-            h3 { color: #2c3e50; border-bottom: 1px solid #eee; padding-bottom: 5px; margin-top: 25px; text-transform: uppercase; font-size: 16px; letter-spacing: 1px; }
-            .min-h3 { border: none; text-align: center; color: #888; font-weight: normal; margin-top: 40px; }
-            
-            .job-item, .edu-item { margin-bottom: 15px; }
-            .job-header { display: flex; justify-content: space-between; font-weight: bold; margin-bottom: 5px; }
-            .job-role { font-style: italic; color: #555; margin-bottom: 5px; }
-            .job-desc { font-size: 14px; line-height: 1.5; white-space: pre-line; }
-            
-            .ref-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-            .ref-item { font-size: 14px; }
-            
-            .meta-section { margin-top: 15px; font-size: 13px; color: #444; }
-            .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 5px; }
-            .meta-item strong { display: inline-block; width: 120px; color: #555; }
-        `;
-
-        let headerHtml = '';
-        if (Layout === 'modern') {
-            headerHtml = `
-                <div class="header-mod">
-                    <h1>${fullName}</h1>
-                    ${formatContactsHtml(modernContacts)}
-                </div>
-            `;
-        } else if (Layout === 'minimalist') {
-            headerHtml = `
-                <div class="header-min">
-                    <h1>${fullName}</h1>
-                    ${modernContacts.length > 0 ? `<div class="contact-info">${modernContacts.join(' &bull; ')}</div>` : ''}
-                </div>
-            `;
-        } else {
-            headerHtml = `
-                <div class="header-pro">
-                    <h1>${fullName}</h1>
-                    ${formatContactsHtml(modernContacts)}
-                </div>
-            `;
-        }
-
-        const isDemoComma = uiSettings?.DemoFormat === 'comma';
-        const identityHtml = demographics.length > 0 ? `
-            <div class="meta-section">
-                ${Layout === 'minimalist' ? sectionHeader('Personal Information') : ''}
-                ${isDemoComma ? `<div style="font-size: 13px; color: #444; line-height: 1.6;">${demographics.map(d => `<strong>${d.label}:</strong> ${d.value}`).join(' &nbsp;·&nbsp; ')}</div>` : `
-                <div class="meta-grid">
-                    ${demographics.map(d => `<div class="meta-item"><strong>${d.label}:</strong> ${d.value}</div>`).join('')}
-                </div>`}
-            </div>
-        ` : '';
-
-        const expHtml = workExperience.length > 0 ? `
-            ${sectionHeader('Professional Experience')}
-            ${workExperience.map(job => `
-                <div class="job-item" style="margin-bottom: 20px;">
-                    <div class="job-header" style="display: flex; justify-content: space-between; font-weight: bold; margin-bottom: 3px;">
-                        <span>${job.organization || ''}${job.department ? ` (${job.department})` : ''}</span>
-                        ${job.period ? `<span>${job.period}</span>` : ''}
-                    </div>
-                    ${job.role ? `<div class="job-role" style="font-style: italic; color: #555; margin-bottom: 5px;">${job.role}</div>` : ''}
-                    ${job.responsibilities && job.responsibilities.length > 0 ? `
-                        <div class="job-desc" style="font-size: 14px; line-height: 1.5; margin-bottom: 5px;">
-                            ${job.responsibilitiesLayout === 'bullet' ? `<ul style="margin: 5px 0 10px 0; padding-left: 20px;">${job.responsibilities.map(r => `<li>${r}</li>`).join('')}</ul>` : job.responsibilities.join(', ')}
-                        </div>
-                    ` : ''}
-                    ${job.achievements && job.achievements.length > 0 ? `<div style="font-size: 13.5px; margin-top: 5px; margin-bottom: 5px;"><strong>Key Achievements:</strong> <ul style="margin: 5px 0 10px 0; padding-left: 20px;">${job.achievements.map(a => `<li>${a}</li>`).join('')}</ul></div>` : ''}
-                    ${job.systemsUsed && job.systemsUsed.length > 0 ? `<div style="font-size: 13.5px; margin-top: 5px; margin-bottom: 5px;"><strong>Systems & Tools Used:</strong> ${job.systemsUsed.join(', ')}</div>` : ''}
-                    ${job.reasonForLeaving ? `<div style="font-size: 12.5px; margin-top: 5px; font-style: italic; color: #777;">Reason for leaving: ${job.reasonForLeaving}</div>` : ''}
-                </div>
-            `).join('')}
-        ` : '';
-
-        const hasSchool = !!(education.highschool && (education.highschool.schoolName || education.highschool.department || education.highschool.yearCompleted));
-        const schooling = (education.tertiary || []).filter((edu) => edu.institution || edu.qualification);
-        const hasSchooling = schooling.length > 0 || hasSchool;
-        const certLists = [education.artisanal, education.technicalCerts, education.regulatoryCerts, education.professionalCerts];
-        const hasNamedCert = certLists.some((list) => (list || []).some((cert) => String(cert.trade || cert.name || '').trim()));
-        const hasNamedCollection = (education.collections || []).some((col) => (col.items || []).some((cert) => String(cert.name || '').trim()) && !/highschool|matric/i.test(String(col.key || col.title || '')));
-        const hasCertifications = hasNamedCert || hasNamedCollection;
-        const institutionFirst = (uiSettings?.EduOrder || 'institutionFirst') !== 'qualificationFirst';
-        const eduHtml = `
-            ${hasSchooling ? `
-            ${sectionHeader('Education')}
-            ${(schooling.length ? schooling : []).map(edu => {
-                const title = institutionFirst ? (edu.institution || edu.qualification) : (edu.qualification || edu.institution);
-                const sub = institutionFirst
-                    ? [edu.qualification, edu.nqfLevel ? `NQF ${edu.nqfLevel}` : ''].filter(Boolean).join(' · ')
-                    : [edu.institution, edu.nqfLevel ? `NQF ${edu.nqfLevel}` : ''].filter(Boolean).join(' · ');
-                if (!title) return '';
-                return `
-                <div class="edu-item" style="margin-bottom: 15px;">
-                    <div class="job-header" style="display: flex; justify-content: space-between; font-weight: bold; margin-bottom: 3px;">
-                        <span>${title}</span>
-                        <span>${edu.year || ''}</span>
-                    </div>
-                    ${sub ? `<div>${sub}</div>` : ''}
-                    ${edu.keyModules && edu.keyModules.length ? `<ul style="margin: 4px 0 0 18px; padding: 0;">${edu.keyModules.map((mod) => `<li>${mod}</li>`).join('')}</ul>` : ''}
-                </div>`;
-            }).join('')}
-            ${hasSchool ? `
-                <div class="edu-item" style="margin-bottom: 15px;">
-                    <div class="job-header" style="display: flex; justify-content: space-between; font-weight: bold; margin-bottom: 3px;">
-                        <span>${education.highschool.schoolName || education.highschool.department || 'High School'}</span>
-                        <span>${education.highschool.yearCompleted || ''}</span>
-                    </div>
-                    <div>${[education.highschool.grade, education.highschool.stream ? `Stream: ${education.highschool.stream}` : ''].filter(Boolean).join(' · ')}</div>
-                </div>
-            ` : ''}
-            ` : ''}
-            ${hasCertifications ? `
-            ${sectionHeader('Certifications')}
-            ${(education.artisanal || []).map(cert => `
-                <div class="edu-item" style="margin-bottom: 12px;">
-                    <div class="job-header" style="display: flex; justify-content: space-between; font-weight: bold; margin-bottom: 3px;">
-                        <span>🔧 ${cert.trade}</span>
-                        <span>${cert.dateTested || ''}</span>
-                    </div>
-                    <div style="font-size: 13px; color: #555;">${cert.testingCentre ? `Centre: ${cert.testingCentre}` : ''}${cert.certificateNumber ? ` (Cert: ${cert.certificateNumber})` : ''}</div>
-                </div>
-            `).join('')}
-            ${(education.technicalCerts || []).map(cert => `
-                <div class="edu-item" style="margin-bottom: 12px;">
-                    <div class="job-header" style="display: flex; justify-content: space-between; font-weight: bold; margin-bottom: 3px;">
-                        <span>💻 ${cert.name}</span>
-                        <span>${cert.dateIssued || ''}</span>
-                    </div>
-                    <div style="font-size: 13px; color: #555;">${cert.issuingBody || ''}</div>
-                </div>
-            `).join('')}
-            ${(education.regulatoryCerts || []).map(cert => `
-                <div class="edu-item" style="margin-bottom: 12px;">
-                    <div class="job-header" style="display: flex; justify-content: space-between; font-weight: bold; margin-bottom: 3px;">
-                        <span>⚖️ ${cert.name}</span>
-                        <span>${cert.dateIssued || ''}</span>
-                    </div>
-                    <div style="font-size: 13px; color: #555;">${cert.issuingBody || ''}</div>
-                </div>
-            `).join('')}
-            ${(education.professionalCerts || []).map(cert => `
-                <div class="edu-item" style="margin-bottom: 12px;">
-                    <div class="job-header" style="display: flex; justify-content: space-between; font-weight: bold; margin-bottom: 3px;">
-                        <span>📜 ${cert.name}</span>
-                        <span>${cert.dateIssued || ''}</span>
-                    </div>
-                    <div style="font-size: 13px; color: #555;">${cert.issuingBody || ''}</div>
-                </div>
-            `).join('')}
-            ${(education.collections || []).filter(col => !/highschool|matric/i.test(String(col.key || col.title || ''))).map(col => `
-                <div class="edu-item" style="margin-bottom: 12px;">
-                    <div style="font-weight: bold; font-size: 13px; margin-bottom: 4px;">${col.title}</div>
-                    ${col.formatApplied === 'comma'
-                      ? `<div style="font-size: 13px; color: #555;">${(col.items || []).map(cert => [cert.name, cert.issuingBody, cert.dateIssued].filter(Boolean).join(' · ')).join(', ')}</div>`
-                      : (col.items || []).map(cert => `
-                    <div class="job-header" style="display: flex; justify-content: space-between; font-weight: bold; margin-bottom: 3px;">
-                        <span>${cert.name}</span>
-                        <span>${cert.dateIssued || ''}</span>
-                    </div>
-                    <div style="font-size: 13px; color: #555;">${cert.issuingBody || ''}</div>
-                    `).join('')}
-                </div>
-            `).join('')}
-            ` : ''}
-        `;
-
-        const skillsHtml = skills.categories && skills.categories.length > 0 ? `
-            ${sectionHeader('Skills')}
-            ${skills.categories.map(cat => `
-                <div style="margin-bottom: 10px; break-inside: avoid; page-break-inside: avoid;">
-                    <strong>${cat.title}:</strong> ${skills.displayFormat === 'bullet' ? `<ul style="margin: 5px 0 10px 0; padding-left: 20px;">${cat.items.map(item => `<li>${item}</li>`).join('')}</ul>` : cat.items.join(', ')}
-                </div>
-            `).join('')}
-        ` : '';
-
-        const langHtml = languages.length > 0 ? `
-            ${sectionHeader('Languages')}
-            <ul>
-                ${languages.map(l => `<li><strong>${l.language}:</strong> ${l.proficiency}</li>`).join('')}
-            </ul>
-        ` : '';
-
-        const extraHtml = extraSections.length > 0 ? extraSections.map(sec => `
-            ${sectionHeader(sec.title)}
-            ${sec.formatApplied === 'comma' || sec.formatApplied === 'dot' || sec.inferredKind === 'text'
-              ? `<p>${(sec.lines || []).join(sec.formatApplied === 'dot' ? ' · ' : ', ')}</p>`
-              : `<ul>${(sec.lines || []).map(line => `<li>${line}</li>`).join('')}</ul>`}
-        `).join('') : '';
-
-        const refHtml = references.length > 0 ? `
-            ${sectionHeader('References')}
-            <div class="ref-grid" style="${Layout === 'minimalist' ? 'text-align: center;' : ''}">
-                ${references.map(ref => `
-                    <div class="ref-item" style="margin-bottom: 10px; break-inside: avoid; page-break-inside: avoid;">
-                        <strong>${ref.name}</strong><br/>
-                        ${[ref.role, ref.company].filter(Boolean).join(' at ') || 'Reference'}<br/>
-                        ${[ref.cellPhone || ref.workPhone, ref.email].filter(Boolean).join('<br/>')}
-                    </div>
-                `).join('')}
-            </div>
-        ` : '';
-
-        return `
-            <html>
-            <head><style>${styles}</style></head>
-            <body>
-                <div class="vignette-wrapper">
-                    <div class="vignette-container">
-                        <div class="vignette-sheet">
-                            ${headerHtml}
-                            ${identityHtml}
-                            ${summary ? `${sectionHeader('Executive Summary')}<p>${summary}</p>` : ''}
-                            ${expHtml}
-                            ${eduHtml}
-                            ${skillsHtml}
-                            ${langHtml}
-                            ${refHtml}
-                            ${extraHtml}
-                        </div>
-                    </div>
-                </div>
-            </body>
-            </html>
-        `;
+        const key = `pageMargin${side.charAt(0).toUpperCase()}${side.slice(1)}`;
+        patchFormatSwitches({
+            pageMarginPreset: 'custom',
+            pageMarginLinkSides: false,
+            [key]: clamp(pageMarginSides[side] + delta),
+        });
     };
+
+    const toggleSettingsSection = (key) => {
+        setSettingsSections((s) => ({ ...s, [key]: !s[key] }));
+    };
+
+    const previewViewerKey = previewViewerRefreshToken({
+        layoutManifestId: currentManifestId,
+        previewExportFormat: exportFormat,
+        previewFitMode: fitMode,
+        previewShowMarkup,
+        previewMatchExport,
+        pageMarginPreset,
+        pageMarginTop: pageMarginSides.top,
+        pageMarginRight: pageMarginSides.right,
+        pageMarginBottom: pageMarginSides.bottom,
+        pageMarginLeft: pageMarginSides.left,
+    });
+
+    const manifestPreviewHtml = useMemo(() => {
+        if (!resumeData) return null;
+        try {
+            const doc = compileResume(resumeData, previewUiSettings);
+            const { html } = renderLayoutFromSettings(
+                doc,
+                previewUiSettings,
+                renderLayoutOptionsForPreview(previewShowMarkup, previewMatchExport, { catalog: profileCatalog })
+            );
+            return html;
+        } catch (err) {
+            console.error('[PreviewScreen] renderLayoutFromSettings failed', err);
+            return null;
+        }
+    }, [resumeData, previewUiSettings, profileCatalog, previewViewerKey]);
+    const layoutStripPins = resolveLayoutStripIds(uiSettings, profileCatalog);
+    const layoutStripShortcuts = resolvePreviewLayoutStripIds(uiSettings?.layoutStripIds, currentManifestId, profileCatalog);
+
+    useEffect(() => {
+        const next = uiSettings?.previewExportFormat || 'pdf';
+        setExportFormat(next);
+    }, [uiSettings?.previewExportFormat]);
+
+    const pickExportFormat = (key) => {
+        setExportFormat(key);
+        patchSessionUiSettings?.({ previewExportFormat: key });
+    };
+
+    const layoutMigratedRef = useRef(false);
+    useEffect(() => {
+        if (!migratedFromId || !uiSettings || layoutMigratedRef.current) return;
+        layoutMigratedRef.current = true;
+        const legacy = activeManifest.themeToken || activeManifest.id;
+        patchSessionUiSettings?.({
+            layoutManifestId: activeManifest.id,
+            Layout: legacy,
+        });
+        Alert.alert('Layout updated', `“${migratedFromId}” is no longer available. Using ${activeManifest.displayName}.`);
+    }, [migratedFromId, activeManifest.id, activeManifest.displayName, activeManifest.themeToken, uiSettings, patchSessionUiSettings]);
+
+    const toggleStripLayout = (layoutId, enabled) => {
+        const order = selectableLayouts.map((l) => l.id);
+        const next = toggleLayoutStripPin(layoutStripPins, layoutId, enabled, order);
+        if (!next) return;
+        patchSessionUiSettings?.({ layoutStripIds: next });
+    };
+
+    const changeLayout = (manifestId) => {
+        const entry = findLayoutInCatalog(profileCatalog, manifestId);
+        const theme =
+            entry?.themeToken ||
+            (entry?.engine === 'builtin_theme_v1' ? manifestId : uiSettings?.previewThemeToken || uiSettings?.Layout) ||
+            'professional';
+        const patch = {
+            layoutManifestId: manifestId,
+            previewThemeToken: theme,
+        };
+        if (entry?.engine === 'builtin_theme_v1') {
+            patch.Layout = theme;
+        }
+        const nextPins = layoutStripPins.includes(manifestId) ? layoutStripPins : [...layoutStripPins, manifestId];
+        patchSessionUiSettings?.({ ...patch, layoutStripIds: nextPins });
+    };
+
+    const generateHtml = () => {
+        if (!resumeData) return '<html><body><h1>No Data</h1></body></html>';
+        const doc = compileResume(resumeData, previewUiSettings);
+        const { html } = renderLayoutFromSettings(
+            doc,
+            previewUiSettings,
+            renderLayoutOptionsForExport({ vignetteCss: VIGNETTE_CSS, catalog: profileCatalog })
+        );
+        return html;
+    };
+
+    const runExport = async (formatOverride) => {
+        if (previewExportBlockedByMarkup(previewShowMarkup)) {
+            Alert.alert(
+                'Export disabled',
+                'Turn off markup view (printer icon) first. Print preview matches the PDF.'
+            );
+            return;
+        }
+        const format = formatOverride || exportFormat;
+        if (!resumeData) {
+            Alert.alert('No resume data', 'Load your career record before exporting.');
+            return;
+        }
+        if (format === 'pdf') {
+            await printToFile();
+            return;
+        }
+        if (format === 'word_text') {
+            await exportToWord('text');
+            return;
+        }
+        if (format === 'word_layout' || format === 'google_docs') {
+            await exportToWord('layout');
+            return;
+        }
+        await printToFile();
+    };
+
+    const renderFooterCycleBtn = (onPress, icon, badge, active, hint) => (
+        <TouchableOpacity
+            onPress={onPress}
+            style={[
+                styles.footerCycleBtn,
+                active
+                    ? { backgroundColor: theme.accent, borderColor: theme.accent }
+                    : { borderColor: theme.border, borderWidth: 1 },
+            ]}
+            accessibilityLabel={hint}
+            accessibilityHint={hint}
+        >
+            <MaterialCommunityIcons name={icon} size={16} color={active ? '#fff' : theme.textPrimary} />
+            {badge ? (
+                <Text style={[styles.footerCycleLabel, { color: active ? '#fff' : theme.textPrimary }]} numberOfLines={1}>
+                    {badge}
+                </Text>
+            ) : null}
+        </TouchableOpacity>
+    );
+
+    const previewFooterTools = (
+        <View
+            style={[
+                styles.previewToolsShell,
+                footerTwoLines && styles.previewToolsShellTwoLine,
+                { borderColor: theme.border, backgroundColor: theme.bgSurface },
+            ]}
+        >
+            <TouchableOpacity
+                style={[
+                    styles.previewToolsIcon,
+                    {
+                        borderColor: isFullScreenPreview ? theme.accent : 'transparent',
+                        backgroundColor: isFullScreenPreview ? theme.accent : 'transparent',
+                    },
+                ]}
+                onPress={() => setIsFullScreenPreview(!isFullScreenPreview)}
+                accessibilityLabel={isFullScreenPreview ? 'Exit full screen preview' : 'Full screen preview'}
+            >
+                <MaterialCommunityIcons
+                    name={isFullScreenPreview ? 'fullscreen-exit' : 'crop-free'}
+                    size={18}
+                    color={isFullScreenPreview ? '#fff' : theme.textPrimary}
+                />
+            </TouchableOpacity>
+            <Text style={[styles.previewToolsDivider, { color: theme.border }]}>|</Text>
+            {renderFooterCycleBtn(
+                () => patchSessionUiSettings?.({ previewFitMode: cyclePreviewFitMode(fitMode) }),
+                previewFitModeIcon(fitMode),
+                fitFooterBadge,
+                true,
+                previewFitCycleTooltip(fitMode)
+            )}
+            <TouchableOpacity
+                onPress={() => {
+                    if (pageMarginPreset === 'custom') {
+                        Alert.alert(
+                            'Custom margins',
+                            'Revert to Normal margins and resume preset cycling?',
+                            [
+                                { text: 'Cancel', style: 'cancel' },
+                                {
+                                    text: 'Revert to Normal',
+                                    onPress: () => patchFormatSwitches({ pageMarginPreset: 'normal' }),
+                                },
+                            ]
+                        );
+                        return;
+                    }
+                    patchFormatSwitches({ pageMarginPreset: cyclePageMarginPreset(pageMarginPreset) });
+                }}
+                style={[styles.footerCycleBtn, { borderColor: theme.border, borderWidth: 1 }]}
+                accessibilityLabel={pageMarginCycleTooltip(pageMarginPreset)}
+                accessibilityHint={pageMarginCycleTooltip(pageMarginPreset)}
+            >
+                <Text style={[styles.marginGlyph, { color: theme.textPrimary }]}>{pageMarginPresetGlyph(pageMarginPreset)}</Text>
+                {marginFooterBadge ? (
+                    <Text style={[styles.footerCycleLabel, { color: theme.textPrimary }]} numberOfLines={1}>
+                        {marginFooterBadge}
+                    </Text>
+                ) : null}
+            </TouchableOpacity>
+            {renderFooterCycleBtn(
+                () => patchSessionUiSettings?.({ previewShowMarkup: !previewShowMarkup }),
+                previewMarkupModeIcon(previewShowMarkup),
+                null,
+                previewShowMarkup,
+                previewMarkupToggleTooltip(previewShowMarkup)
+            )}
+            <Text style={[styles.previewToolsDivider, { color: theme.border }]}>|</Text>
+            <TouchableOpacity
+                style={[
+                    styles.previewToolsIcon,
+                    {
+                        borderColor: previewMatchExport ? theme.accent : 'transparent',
+                        backgroundColor: previewMatchExport ? theme.accent : 'transparent',
+                    },
+                ]}
+                onPress={() => patchSessionUiSettings?.({ previewMatchExport: !previewMatchExport })}
+                accessibilityLabel={previewMatchExport ? 'Preview matches PDF (no page frames)' : 'Show page frames in preview'}
+            >
+                <MaterialCommunityIcons
+                    name={previewMatchExport ? 'file-pdf-box' : 'file-document-outline'}
+                    size={18}
+                    color={previewMatchExport ? '#fff' : theme.textPrimary}
+                />
+            </TouchableOpacity>
+        </View>
+    );
 
     // Background PDF Generation for Preview
     useEffect(() => {
@@ -403,7 +460,7 @@ const PreviewScreen = ({ navigation }) => {
             isMounted = false;
             clearTimeout(timeout);
         }
-    }, [resumeData, currentLayout, exportFormat]);
+    }, [resumeData, currentManifestId, exportFormat, uiSettings]);
 
     const printToFile = async () => {
         setLoading(true);
@@ -411,7 +468,7 @@ const PreviewScreen = ({ navigation }) => {
             const html = generateHtml();
             const { uri } = await printResume(html);
 
-            const fileName = generateExportFileName(currentLayout, 'pdf');
+            const fileName = generateExportFileName(currentManifestId, 'pdf');
             const newUri = `${FileSystem.cacheDirectory}${fileName}`;
 
             const fileInfo = await FileSystem.getInfoAsync(newUri);
@@ -445,7 +502,7 @@ const PreviewScreen = ({ navigation }) => {
     const exportToWord = async (type) => {
         setLoading(true);
         try {
-            const fileName = generateExportFileName(currentLayout, type === 'text' ? 'word_text' : exportFormat);
+            const fileName = generateExportFileName(currentManifestId, type === 'text' ? 'word_text' : exportFormat);
             const fileUri = `${FileSystem.cacheDirectory}${fileName}`;
             
             let content = '';
@@ -475,190 +532,304 @@ const PreviewScreen = ({ navigation }) => {
         }
     };
 
+    const footerClearance = isFullScreenPreview ? 0 : PIPELINE_FOOTER_BODY_CLEARANCE + Math.max(insets.bottom, 0);
+
     return (
-        <View style={[styles.container, { backgroundColor: theme.bgDark, paddingTop: Math.max(insets.top, 16) + 8 }]}>
+        <View style={[styles.container, { backgroundColor: theme.bgDark, paddingTop: isFullScreenPreview ? 0 : Math.max(insets.top, 8) + 4 }]}>
             {/* Header Banner */}
             {!isFullScreenPreview && (
-                <View style={[styles.headerBanner, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
-                    <View style={styles.headerRow}>
-                        <TouchableOpacity
-                            style={[styles.navBtn, { backgroundColor: theme.bgDark, borderColor: theme.border }]}
-                            onPress={() => navigation.navigate('Formatting')}
-                            activeOpacity={0.7}
-                            accessibilityLabel="Back"
-                            accessibilityRole="button"
-                        >
-                            <MaterialCommunityIcons name="arrow-left" size={20} color={theme.textPrimary} />
-                        </TouchableOpacity>
-                        <View style={{ alignItems: 'center' }}>
-                            <Text style={{ color: '#fff', fontSize: 16, fontWeight: 'bold' }}>Resume Preview</Text>
-                            <Text style={{ color: theme.textSecondary, fontSize: 11 }}>Format Selector & Export Engine</Text>
-                        </View>
-                        <View style={[styles.themeBadge, { backgroundColor: theme.accent }]}>
-                            <Text style={{ color: '#fff', fontSize: 10, fontWeight: 'bold' }}>Preview Mode</Text>
-                        </View>
-                    </View>
-                    <Text style={[styles.subtitleCentered, { color: theme.textSecondary }]}>
-                        Pick a layout on the strip below; gear for strip pins, viewer options, and future custom layouts
-                    </Text>
-                </View>
+                <ResumePipelineRoadmap
+                    activeStep={pipelineStep}
+                    theme={theme}
+                    onNavigate={(id) => {
+                        if (id === 'export') {
+                            navigation.setParams?.({ focusExport: true });
+                            return;
+                        }
+                        if (id === 'preview') {
+                            navigation.setParams?.({ focusExport: false });
+                            return;
+                        }
+                        const routes: Record<string, string> = {
+                            editor: 'Editor',
+                            visibility: 'FieldsSelection',
+                            formatting: 'Formatting',
+                        };
+                        if (routes[id]) navigation.navigate(routes[id]);
+                    }}
+                />
             )}
 
             {/* Unified Body Card Container */}
             <View style={[
                 styles.bodyCard, 
-                { backgroundColor: theme.bgSurface, borderColor: theme.border, marginBottom: 60 + Math.max(insets.bottom, 0) },
-                isFullScreenPreview && { marginHorizontal: 4, marginTop: 4, marginBottom: 60 + Math.max(insets.bottom, 0) }
+                { backgroundColor: theme.bgSurface, borderColor: theme.border, marginBottom: footerClearance, flex: 1 },
+                isFullScreenPreview && { marginHorizontal: 0, marginTop: 0, padding: 0, borderWidth: 0, borderRadius: 0 }
             ]}>
+                {isFullScreenPreview && (
+                    <TouchableOpacity
+                        style={[styles.fullscreenExit, { backgroundColor: theme.accent, top: Math.max(insets.top, 8) }]}
+                        onPress={() => setIsFullScreenPreview(false)}
+                        accessibilityLabel="Exit full screen preview"
+                    >
+                        <MaterialCommunityIcons name="fullscreen-exit" size={22} color="#fff" />
+                    </TouchableOpacity>
+                )}
                 {!isFullScreenPreview && (
-                    <View style={{ marginBottom: 10 }}>
-                        <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>CV layout (quick pick)</Text>
-                        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                            {layoutStripIds.map((l) => (
-                                <TouchableOpacity key={l} onPress={() => changeLayout(l)} style={{ marginRight: 8 }}>
-                                    <Card style={[styles.layoutCard, { backgroundColor: theme.bgDark, borderColor: currentLayout === l ? theme.accent : theme.border }]}>
-                                        <Card.Content style={styles.cardContent}>
-                                            <Text style={[styles.layoutText, { color: currentLayout === l ? theme.accent : theme.textPrimary }]}>{l.toUpperCase()}</Text>
-                                        </Card.Content>
-                                    </Card>
-                                </TouchableOpacity>
-                            ))}
-                        </ScrollView>
+                    <View style={styles.previewChrome}>
+                        <View style={[styles.quickPickCard, { backgroundColor: theme.bgDark, borderColor: theme.border }]}>
+                            <View style={styles.quickPickRow} accessibilityRole="tablist">
+                                {layoutStripShortcuts.map((l) => (
+                                    <TouchableOpacity
+                                        key={l}
+                                        onPress={() => changeLayout(l)}
+                                        style={[
+                                            styles.quickPickPill,
+                                            {
+                                                borderColor: currentManifestId === l ? theme.accent : theme.border,
+                                                backgroundColor: currentManifestId === l ? theme.accent : theme.bgSurface,
+                                            },
+                                        ]}
+                                    >
+                                        <Text
+                                            style={[styles.quickPickPillText, { color: currentManifestId === l ? '#fff' : theme.textPrimary }]}
+                                            numberOfLines={1}
+                                        >
+                                            {layoutDisplayName(profileCatalog, l)}
+                                        </Text>
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
+                        </View>
                     </View>
                 )}
-                <View style={[styles.previewArea, isFullScreenPreview && { flex: 1 }]}>
-                    <SmartPreviewer 
-                        data={resumeData} 
-                        layout={currentLayout} 
-                        exportFormat={exportFormat} 
-                        pdfUri={previewUri} 
-                        isGenerating={isGeneratingPdf} 
+                {!resumeData ? (
+                    <View style={[styles.previewArea, { backgroundColor: theme.bgDark, justifyContent: 'center', alignItems: 'center' }]}>
+                        <Text style={{ color: theme.textSecondary }}>Loading resume data…</Text>
+                    </View>
+                ) : enableScroll ? (
+                <ScrollView
+                    style={[styles.previewArea, { backgroundColor: theme.bgDark, borderRadius: 8 }]}
+                    contentContainerStyle={{ alignItems: 'center', paddingBottom: 12, paddingTop: 8 }}
+                    nestedScrollEnabled
+                >
+                    <View style={{ width: '100%', height: previewHostHeight }}>
+                    <SmartPreviewer
+                        key={previewViewerKey}
+                        data={resumeData}
+                        layout={vignetteTheme}
+                        exportFormat={exportFormat}
+                        pdfUri={null}
+                        isGenerating={false}
+                        fitMode={fitMode}
+                        enableScroll={false}
+                        uiSettings={uiSettings}
+                        layoutEngine={activeManifest.engine}
+                        manifestPreviewHtml={manifestPreviewHtml}
+                        layoutManifestId={currentManifestId}
+                        previewViewportHeight={previewHostHeight}
+                    />
+                    </View>
+                </ScrollView>
+                ) : (
+                <View style={[styles.previewArea, { backgroundColor: theme.bgDark, borderRadius: 8, height: previewHostHeight }]}>
+                    <SmartPreviewer
+                        key={previewViewerKey}
+                        data={resumeData}
+                        layout={vignetteTheme}
+                        exportFormat={exportFormat}
+                        pdfUri={null}
+                        isGenerating={false}
                         fitMode={fitMode}
                         enableScroll={enableScroll}
                         uiSettings={uiSettings}
+                        layoutEngine={activeManifest.engine}
+                        manifestPreviewHtml={manifestPreviewHtml}
+                        layoutManifestId={currentManifestId}
+                        previewViewportHeight={previewHostHeight}
                     />
                 </View>
+                )}
 
                 {!isFullScreenPreview && (
-                    <View style={styles.exportSection}>
-                        <Text style={[styles.sectionTitle, { color: theme.textSecondary }]}>Select Export Format</Text>
-                        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 4 }}>
-                            {[
-                                { key: 'pdf', label: 'PDF' },
-                                { key: 'word_layout', label: 'Word (Layout)' },
-                                { key: 'word_text', label: 'Word (Text)' },
-                                { key: 'google_docs', label: 'Google Docs' },
-                            ].map((f) => (
-                                <TouchableOpacity key={f.key} onPress={() => setExportFormat(f.key)}>
-                                    <Card style={[styles.layoutCard, { backgroundColor: theme.bgDark, borderColor: exportFormat === f.key ? theme.accent : theme.border }]}>
-                                        <Card.Content style={styles.cardContent}>
-                                            <Text style={[styles.layoutText, { color: exportFormat === f.key ? theme.accent : theme.textPrimary }]}>{f.label}</Text>
-                                        </Card.Content>
-                                    </Card>
+                    <View
+                        style={[
+                            styles.exportSection,
+                            styles.previewChrome,
+                            exportFocus && { borderWidth: 2, borderColor: theme.accent, borderRadius: 10, padding: 6 },
+                        ]}
+                    >
+                        <View style={styles.exportIconRow}>
+                            <View style={styles.exportIconGroup}>
+                            {MOBILE_EXPORT_FORMAT_OPTIONS.map((f) => (
+                                <TouchableOpacity
+                                    key={f.key}
+                                    onPress={() => pickExportFormat(f.key)}
+                                    style={[
+                                        styles.exportIconBtn,
+                                        f.key === 'pdf' && styles.exportIconBtnPdf,
+                                        {
+                                            borderColor: exportFormat === f.key ? theme.accent : theme.border,
+                                            backgroundColor: exportFormat === f.key ? theme.accent : theme.bgDark,
+                                        },
+                                    ]}
+                                    accessibilityLabel={f.label}
+                                >
+                                    {f.kind === 'text' ? (
+                                        <Text style={{ fontSize: 9, fontWeight: '800', color: exportFormat === f.key ? '#fff' : theme.textPrimary }}>{f.text}</Text>
+                                    ) : (
+                                        <MaterialCommunityIcons
+                                            name={f.icon}
+                                            size={17}
+                                            color={exportFormat === f.key ? '#fff' : theme.textPrimary}
+                                        />
+                                    )}
                                 </TouchableOpacity>
                             ))}
-                        </ScrollView>
+                            </View>
+                        </View>
                     </View>
                 )}
             </View>
 
-            <ResumePipelineFooter
-                step="preview"
-                navigation={navigation}
-                theme={theme}
-                insets={insets}
-                onTrailingPress={() => setIsSettingsOpen(true)}
-                centerOverride={(
-                    <View style={styles.footerCenterGroup}>
-                        <TouchableOpacity
-                            style={[styles.footerIconBtn, { backgroundColor: isFullScreenPreview ? theme.accent : theme.bgSurface, borderColor: theme.border, marginRight: 8 }]}
-                            onPress={() => setIsFullScreenPreview(!isFullScreenPreview)}
-                            activeOpacity={0.7}
-                        >
-                            <MaterialCommunityIcons name={isFullScreenPreview ? 'fullscreen-exit' : 'crop-free'} size={20} color={isFullScreenPreview ? '#fff' : theme.accent} />
-                        </TouchableOpacity>
-                        <Button
-                            mode="contained"
-                            icon={exportFormat === 'pdf' ? 'file-pdf-box' : 'file-word-box'}
-                            onPress={() => {
-                                if (exportFormat === 'pdf') {
-                                    printToFile();
-                                } else {
-                                    exportToWord(exportFormat === 'word_text' ? 'text' : 'layout');
-                                }
-                            }}
-                            loading={loading}
-                            style={{ borderRadius: 20, backgroundColor: theme.accent }}
-                        >
-                            Export File
-                        </Button>
-                    </View>
-                )}
-            />
+            {!isFullScreenPreview && (
+                <ResumePipelineFooter
+                    step={pipelineStep}
+                    navigation={navigation}
+                    theme={theme}
+                    insets={insets}
+                    rightTools={previewFooterTools}
+                    onSettingsPress={() => setIsSettingsOpen(true)}
+                    onExportFocus={() => navigation.setParams?.({ focusExport: true })}
+                    onPreviewFocus={() => navigation.setParams?.({ focusExport: false })}
+                    onExportDocument={() => runExport()}
+                />
+            )}
 
             {/* Viewer Settings Modal */}
             <Portal>
-                <Modal visible={isSettingsOpen} onDismiss={() => setIsSettingsOpen(false)} contentContainerStyle={[styles.modalContainer, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
+                <Modal
+                    visible={isSettingsOpen}
+                    onDismiss={() => setIsSettingsOpen(false)}
+                    style={styles.modalBackdrop}
+                    contentContainerStyle={[styles.modalContainerCentered, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
+                >
+                    <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
                     <Text style={{ fontSize: 16, fontWeight: 'bold', color: theme.textPrimary, marginBottom: 4 }}>Preview Settings</Text>
-                    <Text style={{ fontSize: 11, color: theme.textSecondary, marginBottom: 16 }}>
-                        Layout Editor, fit mode, and canvas behaviour
+                    <Text style={{ fontSize: 11, color: theme.textSecondary, marginBottom: 12 }}>
+                        Preview and export share print margins. Tap a section header to expand.
                     </Text>
 
-                    <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600', marginBottom: 8 }}>Layout Editor</Text>
-                    <Text style={{ fontSize: 11, color: theme.textSecondary, marginBottom: 10 }}>
-                        Full catalog (built-in). Custom layout authoring ships in a later Mod_9 tranche.
-                    </Text>
-                    <Text style={{ color: theme.textPrimary, fontSize: 12, fontWeight: '600', marginBottom: 6 }}>Pinned to preview strip</Text>
-                    {DEFAULT_RESUME_LAYOUTS.map((l) => (
-                        <View key={`pin-${l}`} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                            <Text style={{ color: theme.textSecondary, fontSize: 12 }}>{l}</Text>
-                            <Switch
-                                value={layoutStripIds.includes(l)}
-                                onValueChange={(on) => toggleStripLayout(l, on)}
-                                disabled={layoutStripIds.includes(l) && layoutStripIds.length === 1}
-                            />
+                    <TouchableOpacity onPress={() => toggleSettingsSection('layout')} style={[styles.settingsSectionHead, { borderColor: theme.border }]}>
+                        <Text style={{ color: theme.textPrimary, fontWeight: '700', fontSize: 13 }}>Layout &amp; strip {settingsSections.layout ? '▴' : '▾'}</Text>
+                    </TouchableOpacity>
+                    {settingsSections.layout && (
+                        <View style={{ marginBottom: 10 }}>
+                            <Button mode="outlined" icon="flask" onPress={() => { setIsSettingsOpen(false); navigation.navigate('LayoutLab'); }} style={{ marginBottom: 10, borderRadius: 10 }}>Open Layout Lab</Button>
+                            {selectableLayouts.map((entry) => (
+                                <View key={`pin-${entry.id}`} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                                    <Text style={{ color: theme.textSecondary, fontSize: 12 }}>{entry.displayName}</Text>
+                                    <Switch value={layoutStripPins.includes(entry.id)} onValueChange={(on) => toggleStripLayout(entry.id, on)} disabled={layoutStripPins.includes(entry.id) && layoutStripPins.length === 1} color={theme.accent} />
+                                </View>
+                            ))}
+                            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 6 }}>
+                                {selectableLayouts.map((entry) => (
+                                    <TouchableOpacity key={entry.id} onPress={() => changeLayout(entry.id)} style={{ marginRight: 8 }}>
+                                        <Card style={[styles.layoutCard, { backgroundColor: theme.bgDark, borderColor: currentManifestId === entry.id ? theme.accent : theme.border }]}>
+                                            <Card.Content style={styles.cardContent}>
+                                                <Text style={[styles.layoutText, { color: currentManifestId === entry.id ? theme.accent : theme.textPrimary }]}>{entry.displayName}</Text>
+                                            </Card.Content>
+                                        </Card>
+                                    </TouchableOpacity>
+                                ))}
+                            </ScrollView>
                         </View>
-                    ))}
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 16, marginTop: 8 }}>
-                        {DEFAULT_RESUME_LAYOUTS.map((l) => (
-                            <TouchableOpacity key={l} onPress={() => changeLayout(l)} style={{ marginRight: 8 }}>
-                                <Card style={[styles.layoutCard, { backgroundColor: theme.bgDark, borderColor: currentLayout === l ? theme.accent : theme.border }]}>
-                                    <Card.Content style={styles.cardContent}>
-                                        <Text style={[styles.layoutText, { color: currentLayout === l ? theme.accent : theme.textPrimary }]}>{l.toUpperCase()}</Text>
-                                    </Card.Content>
-                                </Card>
-                            </TouchableOpacity>
-                        ))}
-                    </ScrollView>
+                    )}
 
-                    <View style={styles.modalRow}>
-                        <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600' }}>Fit Mode</Text>
-                        <View style={{ flexDirection: 'row', gap: 6 }}>
-                            {[
-                                { mode: 'a4', label: 'A4' },
-                                { mode: 'page', label: '1-PAGE' },
-                                { mode: 'width', label: 'WIDTH' },
-                            ].map((m) => (
-                                <TouchableOpacity key={m.mode} onPress={() => setFitMode(m.mode)} style={[styles.modalFitPill, { backgroundColor: fitMode === m.mode ? theme.accent : theme.bgDark, borderColor: theme.border }]}>
-                                    <Text style={{ color: fitMode === m.mode ? '#fff' : theme.textPrimary, fontSize: 10, fontWeight: 'bold' }}>{m.label}</Text>
+                    <TouchableOpacity onPress={() => toggleSettingsSection('margins')} style={[styles.settingsSectionHead, { borderColor: theme.border }]}>
+                        <Text style={{ color: theme.textPrimary, fontWeight: '700', fontSize: 13 }}>Page margins {settingsSections.margins ? '▴' : '▾'}</Text>
+                    </TouchableOpacity>
+                    {settingsSections.margins && (
+                        <View style={{ marginBottom: 10 }}>
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                                {['narrow', 'normal', 'wide', 'custom'].map((p) => (
+                                    <TouchableOpacity key={p} onPress={() => {
+                                        const patch = { pageMarginPreset: p };
+                                        if (p === 'custom') {
+                                            patch.pageMarginTop = DEFAULT_PAGE_MARGIN_PX.top;
+                                            patch.pageMarginRight = DEFAULT_PAGE_MARGIN_PX.right;
+                                            patch.pageMarginBottom = DEFAULT_PAGE_MARGIN_PX.bottom;
+                                            patch.pageMarginLeft = DEFAULT_PAGE_MARGIN_PX.left;
+                                        }
+                                        patchFormatSwitches(patch);
+                                    }} style={[styles.modalFitPill, { backgroundColor: pageMarginPreset === p ? theme.accent : theme.bgDark, borderColor: theme.border }]}>
+                                        <Text style={{ color: pageMarginPreset === p ? '#fff' : theme.textPrimary, fontSize: 10, fontWeight: 'bold' }}>{p === 'normal' ? 'Normal' : p.charAt(0).toUpperCase() + p.slice(1)}</Text>
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
+                            {pageMarginPreset === 'custom' && (
+                                <>
+                                    <View style={[styles.modalRow, { marginBottom: 8 }]}>
+                                        <Text style={{ color: theme.textPrimary, fontSize: 12 }}>All sides together</Text>
+                                        <Switch value={pageMarginLinkSides} onValueChange={(v) => patchFormatSwitches({ pageMarginLinkSides: v })} color={theme.accent} />
+                                    </View>
+                                    {pageMarginLinkSides ? (
+                                        <View style={styles.marginSpinnerRow}>
+                                            <Text style={{ color: theme.textSecondary, fontSize: 12, width: 72 }}>All sides</Text>
+                                            <TouchableOpacity onPress={() => adjustPageMarginDelta('all', -4)} style={[styles.marginSpinBtn, { borderColor: theme.border }]}><Text style={{ fontWeight: '800', color: theme.textPrimary }}>−</Text></TouchableOpacity>
+                                            <Text style={{ color: theme.textPrimary, minWidth: 28, textAlign: 'center' }}>{pageMarginSides.top}</Text>
+                                            <TouchableOpacity onPress={() => adjustPageMarginDelta('all', 4)} style={[styles.marginSpinBtn, { borderColor: theme.border }]}><Text style={{ fontWeight: '800', color: theme.textPrimary }}>+</Text></TouchableOpacity>
+                                        </View>
+                                    ) : ['top', 'right', 'bottom', 'left'].map((side) => (
+                                        <View key={side} style={styles.marginSpinnerRow}>
+                                            <Text style={{ color: theme.textSecondary, fontSize: 12, width: 52, textTransform: 'capitalize' }}>{side}</Text>
+                                            <TouchableOpacity onPress={() => adjustPageMarginDelta(side, -4)} style={[styles.marginSpinBtn, { borderColor: theme.border }]}><Text style={{ fontWeight: '800', color: theme.textPrimary }}>−</Text></TouchableOpacity>
+                                            <Text style={{ color: theme.textPrimary, minWidth: 28, textAlign: 'center' }}>{pageMarginSides[side]}</Text>
+                                            <TouchableOpacity onPress={() => adjustPageMarginDelta(side, 4)} style={[styles.marginSpinBtn, { borderColor: theme.border }]}><Text style={{ fontWeight: '800', color: theme.textPrimary }}>+</Text></TouchableOpacity>
+                                        </View>
+                                    ))}
+                                </>
+                            )}
+                        </View>
+                    )}
+
+                    <TouchableOpacity onPress={() => toggleSettingsSection('viewer')} style={[styles.settingsSectionHead, { borderColor: theme.border }]}>
+                        <Text style={{ color: theme.textPrimary, fontWeight: '700', fontSize: 13 }}>Viewer &amp; preview {settingsSections.viewer ? '▴' : '▾'}</Text>
+                    </TouchableOpacity>
+                    {settingsSections.viewer && (
+                        <View style={{ marginBottom: 10 }}>
+                            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+                                {[{ mode: 'a4', label: 'A4' }, { mode: 'page', label: '1-PAGE' }, { mode: 'width', label: 'WIDTH' }].map((m) => (
+                                    <TouchableOpacity key={m.mode} onPress={() => patchSessionUiSettings?.({ previewFitMode: m.mode })} style={[styles.modalFitPill, { backgroundColor: fitMode === m.mode ? theme.accent : theme.bgDark, borderColor: theme.border }]}>
+                                        <Text style={{ color: fitMode === m.mode ? '#fff' : theme.textPrimary, fontSize: 10, fontWeight: 'bold' }}>{m.label}</Text>
+                                    </TouchableOpacity>
+                                ))}
+                            </View>
+                            <View style={styles.modalRow}><Text style={{ color: theme.textPrimary, fontSize: 12 }}>Match PDF export</Text><Switch value={previewMatchExport} onValueChange={() => patchSessionUiSettings?.({ previewMatchExport: !previewMatchExport })} color={theme.accent} /></View>
+                            <View style={styles.modalRow}><Text style={{ color: theme.textPrimary, fontSize: 12 }}>Full canvas</Text><Switch value={isFullScreenPreview} onValueChange={setIsFullScreenPreview} color={theme.accent} /></View>
+                            <View style={styles.modalRow}><Text style={{ color: theme.textPrimary, fontSize: 12 }}>Page scrolling</Text><Switch value={enableScroll} onValueChange={setEnableScroll} color={theme.accent} /></View>
+                            <View style={styles.modalRow}><Text style={{ color: theme.textPrimary, fontSize: 12 }}>Formatting marks</Text><Switch value={previewShowMarkup} onValueChange={(v) => patchSessionUiSettings?.({ previewShowMarkup: v })} color={theme.accent} /></View>
+                        </View>
+                    )}
+
+                    <TouchableOpacity onPress={() => toggleSettingsSection('footer')} style={[styles.settingsSectionHead, { borderColor: theme.border }]}>
+                        <Text style={{ color: theme.textPrimary, fontWeight: '700', fontSize: 13 }}>Footer toolbar {settingsSections.footer ? '▴' : '▾'}</Text>
+                    </TouchableOpacity>
+                    {settingsSections.footer && (
+                        <View style={{ marginBottom: 10 }}>
+                            {PREVIEW_FOOTER_LABEL_MODES.map((m) => (
+                                <TouchableOpacity key={m} onPress={() => patchSessionUiSettings?.({ previewFooterLabelMode: m })} style={[styles.modalFitPill, { marginBottom: 6, alignSelf: 'flex-start', backgroundColor: footerLabelMode === m ? theme.accent : theme.bgDark, borderColor: theme.border }]}>
+                                    <Text style={{ color: footerLabelMode === m ? '#fff' : theme.textPrimary, fontSize: 10, fontWeight: 'bold' }}>{m}</Text>
                                 </TouchableOpacity>
                             ))}
+                            <View style={styles.modalRow}><Text style={{ color: theme.textPrimary, fontSize: 12 }}>Two-line footer</Text><Switch value={footerTwoLines} onValueChange={(v) => patchSessionUiSettings?.({ previewFooterTwoLines: v })} color={theme.accent} /></View>
                         </View>
-                    </View>
-
-                    <View style={[styles.modalRow, { marginTop: 14 }]}>
-                        <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600' }}>Full Canvas Mode</Text>
-                        <Switch value={isFullScreenPreview} onValueChange={(val) => setIsFullScreenPreview(val)} color={theme.accent} />
-                    </View>
-
-                    <View style={[styles.modalRow, { marginTop: 14 }]}>
-                        <Text style={{ color: theme.textPrimary, fontSize: 13, fontWeight: '600' }}>Enable Page Scrolling</Text>
-                        <Switch value={enableScroll} onValueChange={(val) => setEnableScroll(val)} color={theme.accent} />
-                    </View>
+                    )}
 
                     <Button mode="contained" onPress={() => setIsSettingsOpen(false)} style={{ marginTop: 20, backgroundColor: theme.accent, borderRadius: 16 }}>
                         Close Settings
                     </Button>
+                    </ScrollView>
                 </Modal>
             </Portal>
 
@@ -677,13 +848,25 @@ const PreviewScreen = ({ navigation }) => {
 };
 
 const styles = StyleSheet.create({
-    container: { flex: 1 },
+    container: { flex: 1, minHeight: 0 },
     headerBanner: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10, borderBottomWidth: 1 },
     headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     navBtn: { width: 36, height: 36, borderRadius: 18, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
     subtitleCentered: { textAlign: 'center', fontSize: 11, marginTop: 4 },
     themeBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12 },
-    bodyCard: { flex: 1, marginHorizontal: 8, marginTop: 8, marginBottom: 60, borderRadius: 16, borderWidth: 1, overflow: 'hidden', padding: 8 },
+    bodyCard: {
+        flex: 1,
+        marginHorizontal: 8,
+        marginTop: 8,
+        marginBottom: PIPELINE_FOOTER_BODY_CLEARANCE,
+        borderRadius: 16,
+        borderWidth: 1,
+        overflow: 'hidden',
+        padding: 4,
+        flexDirection: 'column',
+        minHeight: 0,
+    },
+    previewChrome: { flexShrink: 0 },
     topContainer: { paddingHorizontal: 4, paddingTop: 4, paddingBottom: 4 },
     sectionTitle: { fontSize: 11, fontWeight: 'bold', marginBottom: 4, textTransform: 'uppercase' },
     layoutScroll: { paddingBottom: 4 },
@@ -695,12 +878,112 @@ const styles = StyleSheet.create({
     fitPill: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, borderWidth: 1 },
     fitPillText: { fontSize: 10, fontWeight: 'bold' },
     toolbarIconBtn: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-    previewArea: { flex: 1, justifyContent: 'center', alignItems: 'center', marginVertical: 4, backgroundColor: '#1b1d22', borderRadius: 8, overflow: 'hidden' },
-    exportSection: { paddingHorizontal: 4, paddingTop: 4, paddingBottom: 4 },
+    previewArea: {
+        flex: 1,
+        minHeight: 120,
+        marginVertical: 2,
+        overflow: 'hidden',
+        alignSelf: 'stretch',
+    },
+    quickPickCard: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 4, paddingVertical: 4, marginBottom: 4 },
+    quickPickRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+    quickPickPill: { flex: 1, minWidth: 0, borderWidth: 1, borderRadius: 6, paddingVertical: 4, paddingHorizontal: 4, alignItems: 'center' },
+    quickPickPillText: { fontSize: 9, fontWeight: '700' },
+    exportSection: { paddingHorizontal: 0, paddingTop: 2, paddingBottom: 2 },
+    exportIconRow: { width: '100%', alignItems: 'center' },
+    exportIconGroup: {
+        width: '70%',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+    },
+    exportIconBtn: {
+        width: 28,
+        height: 28,
+        borderWidth: 1,
+        borderRadius: 6,
+        padding: 0,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    exportIconBtnPdf: { width: undefined, minWidth: 28, paddingHorizontal: 4 },
+    previewToolsShell: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        flexWrap: 'nowrap',
+        maxWidth: 200,
+        borderWidth: 1.5,
+        borderRadius: 10,
+        paddingHorizontal: 4,
+        paddingVertical: 2,
+        gap: 2,
+    },
+    previewToolsShellTwoLine: {
+        flexWrap: 'wrap',
+        maxWidth: 168,
+        justifyContent: 'center',
+    },
+    settingsSectionHead: {
+        borderTopWidth: 1,
+        paddingVertical: 10,
+        marginTop: 4,
+    },
+    previewToolsDivider: { fontSize: 12, fontWeight: '300', marginHorizontal: 2, opacity: 0.7 },
+    previewToolsIcon: {
+        width: 34,
+        height: 34,
+        borderRadius: 8,
+        borderWidth: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    fullscreenExit: {
+        position: 'absolute',
+        right: 10,
+        zIndex: 20,
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        alignItems: 'center',
+        justifyContent: 'center',
+        elevation: 6,
+    },
     footerCard: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, borderTopWidth: 1.5, zIndex: 100, elevation: 10 },
     footerCenterGroup: { flexDirection: 'row', alignItems: 'center' },
-    footerIconBtn: { width: 38, height: 38, borderRadius: 19, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+    footerIconBtn: { width: 34, height: 34, borderRadius: 17, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+    footerMiniPill: { minWidth: 30, height: 28, paddingHorizontal: 6, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
     modalContainer: { padding: 20, margin: 20, borderRadius: 16, borderWidth: 1 },
+    modalBackdrop: { backgroundColor: 'rgba(15, 23, 42, 0.42)', justifyContent: 'center', margin: 0 },
+    modalContainerCentered: {
+        alignSelf: 'center',
+        width: '90%',
+        maxWidth: 400,
+        maxHeight: '72%',
+        marginHorizontal: 16,
+        padding: 16,
+        borderRadius: 16,
+        borderWidth: 1,
+    },
+    footerCycleBtn: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 2,
+        paddingHorizontal: 5,
+        paddingVertical: 3,
+        borderRadius: 8,
+        minHeight: 28,
+    },
+    footerCycleLabel: { fontSize: 8, fontWeight: '800', color: '#fff' },
+    marginGlyph: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 9, fontWeight: '800', letterSpacing: -0.5 },
+    marginSpinnerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start', gap: 8, marginBottom: 6 },
+    marginSpinBtn: {
+        width: 32,
+        height: 32,
+        borderRadius: 8,
+        borderWidth: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
     modalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     modalFitPill: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, borderWidth: 1 }
 });

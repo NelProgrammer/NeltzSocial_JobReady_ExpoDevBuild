@@ -21,10 +21,10 @@ describe('Experience Sub-List Data Normalization Logic Tests', () => {
     type SubField = 'Key Responsibilities' | 'Achievements' | 'Systems Used';
 
     const getSubList = (exp: WorkExperience, field: SubField, prefix: string): SubExperienceItem[] => {
-        const raw = exp[field];
+        const raw: unknown = exp[field];
         if (Array.isArray(raw)) return raw.filter((item) => item && typeof item === 'object') as SubExperienceItem[];
         if (typeof raw !== 'string') return [];
-        return raw.split(/\n+/).map((line) => line.replace(/^[-•*]\s*/, '').trim()).filter(Boolean).map((text, idx) => ({
+        return raw.split(/\n+/).map((line: string) => line.replace(/^[-•*]\s*/, '').trim()).filter(Boolean).map((text: string, idx: number) => ({
             id: `${prefix}_${idx}`,
             text,
             name: text,

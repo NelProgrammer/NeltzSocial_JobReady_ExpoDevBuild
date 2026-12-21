@@ -83,9 +83,15 @@ describe('profile document save and background flush', () => {
         experience: [{ id: 'exp_proof', Role: 'Welder', Organization: 'Yard' }],
         skills: { Tech: [{ id: 'sk_proof', name: 'TIG', text: 'TIG' }], Soft: [], NonAcadCerts: [], SystemsUsed: [] }
       });
+      view.ctx().flushResumeData();
     });
 
     const key = 'ns_jr_data_userProfile_loc_proof';
+    await waitFor(async () => {
+      const raw = await AsyncStorage.getItem(key);
+      expect(raw).toContain('Welder');
+      expect(raw).toContain('TIG');
+    });
     const raw = await AsyncStorage.getItem(key);
     expect(raw).toContain('Welder');
     expect(raw).toContain('TIG');
@@ -114,6 +120,7 @@ describe('profile document save and background flush', () => {
       const elapsed = Date.now() - editStarted;
       expect(elapsed).toBeLessThan(1500);
       await pending;
+      view.ctx().flushResumeData();
     });
 
     await waitFor(() => {

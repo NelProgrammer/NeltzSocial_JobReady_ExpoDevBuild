@@ -1,14 +1,20 @@
 // @ts-nocheck
-import React, { createContext, useState, useEffect, useContext } from 'react';
+import React, { createContext, useState, useEffect, useContext, useRef } from 'react';
 import { ResumeContextType } from '../types/context';
 export const ResumeContext = createContext<ResumeContextType | null>(null);
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import NetInfo from '@react-native-community/netinfo';
 import { Storage } from '../utils/storage';
-import { AuthContext } from './AuthContext';
+import { AuthContext, identityMigrationLocked } from './AuthContext';
 import { coreStore, createExpoCoordinator } from '../store/coreClient';
-import { configurationsFromDocument, profileMaySync, sessionFromProfile } from '@jobready/core';
+import {
+    configurationsFromDocument,
+    inMemoryPrintDefaults,
+    profileMaySync,
+    sessionFromProfile,
+    stripEphemeralPrintOptions,
+} from '@jobready/core';
 
 // Dynamic backend URL is resolved from AuthContext
 
@@ -51,7 +57,7 @@ export const buildEmptyResumeTemplate = (resumeId, userEmail = "") => {
                     visible: true
                 }
             ],
-            licensing: { Drivers: "None", DriversVisible: false, Motorcycle: "None", MotorVisible: false },
+            licensing: { Drivers: "None", Motorcycle: "None" },
             demographics: { Gender: "None", Nationality: "", Race: "", Disability: "None", MaritalStatus: "Single" },
             legal: { "Criminal Record": false, Details: "" },
             languages: [{ Language: "English", proficiency: "Fluent", visible: true }]
@@ -139,7 +145,12 @@ export const ResumeProvider = ({ children }) => {
     const [meta, setMeta] = useState([]);
     const [activeResumeId, setActiveResumeId] = useState(null);
     const [resumeData, setResumeData] = useState(null);
+    const resumeDataRef = useRef(null);
     const [loading, setLoading] = useState(true);
+    const [saveStatus, setSaveStatus] = useState('saved');
+    const markSaveStatus = (next) => {
+        setSaveStatus((prev) => (prev === next ? prev : next));
+    };
 
     const DEFAULT_UI_SETTINGS = {
         TechFormat: 'bullet',
@@ -149,6 +160,11 @@ export const ResumeProvider = ({ children }) => {
         SystemsUsedFormat: 'bullet',
         AddressFormat: 'list',
         Layout: 'professional',
+        layoutManifestId: 'professional',
+        previewThemeToken: 'professional',
+        previewExportFormat: 'pdf',
+        previewMatchExport: true,
+        layoutStripIds: ['professional', 'sidebar_25_75_v1', 'modern', 'minimalist', 'chronological', 'functional'],
         placeholders: {
             Tech: "- Skill {Details}\n- e.g. React {Advanced}\n- e.g. JavaScript {Intermediate}",
             Soft: "- Skill {Details}\n- e.g. Leadership {Team Management}\n- e.g. Communication {Presentation}",
@@ -324,7 +340,9 @@ export const ResumeProvider = ({ children }) => {
             }, 5000);
             if (!manifestResponse.ok) return;
             const serverManifest = await manifestResponse.json();
-            const serverManifestMap = new Map(serverManifest.map(item => [item.resume_id, item.last_modified]));
+            const serverManifestMap = new Map(
+                serverManifest.map(item => [item.config_id || item.resume_id, item.last_modified])
+            );
 
             const localMeta = await Storage.loadMeta(profileId);
             const toUpload = [];
@@ -342,10 +360,11 @@ export const ResumeProvider = ({ children }) => {
             }
 
             for (const item of serverManifest) {
-                const localSettings = await Storage.loadUiSettings(profileId, item.resume_id);
+                const configKey = item.config_id || item.resume_id;
+                const localSettings = await Storage.loadUiSettings(profileId, configKey);
                 const localTime = localSettings ? (localSettings.lastModified || 0) : 0;
                 if (item.last_modified > localTime) {
-                    toDownloadIds.push(item.resume_id);
+                    toDownloadIds.push(item.config_id || item.resume_id);
                 }
             }
 
@@ -356,8 +375,9 @@ export const ResumeProvider = ({ children }) => {
                 if (downloadResponse.ok) {
                     const serverSettings = await downloadResponse.json();
                     for (const serverSet of serverSettings) {
-                        if (toDownloadIds.includes(serverSet.resume_id)) {
-                            await Storage.saveUiSettings(profileId, serverSet.resume_id, {
+                        const configKey = serverSet.config_id || serverSet.resume_id;
+                        if (toDownloadIds.includes(configKey)) {
+                            await Storage.saveUiSettings(profileId, configKey, {
                                 layout: serverSet.layout || 'professional',
                                 personal_details_settings: serverSet.personal_details_settings || {},
                                 skills_settings: serverSet.skills_settings || {},
@@ -384,8 +404,15 @@ export const ResumeProvider = ({ children }) => {
                     const settings = await Storage.loadUiSettings(profileId, resId);
                     if (settings) {
                         itemsToPush.push({
+                            config_id: resId,
                             resume_id: resId,
                             profile_id: profileId,
+                            format_switches: {
+                                Layout: settings.layout,
+                                ...(settings.personal_details_settings || {}),
+                                TechFormat: settings.skills_settings?.tech_format,
+                                SoftFormat: settings.skills_settings?.soft_format,
+                            },
                             layout: settings.layout || 'professional',
                             personal_details_settings: settings.personal_details_settings || {},
                             skills_settings: settings.skills_settings || {},
@@ -460,6 +487,7 @@ export const ResumeProvider = ({ children }) => {
         const loadInitialData = async () => {
             if (!user) {
                 setMeta([]);
+                resumeDataRef.current = null;
                 setResumeData(null);
                 setActiveResumeId(null);
                 setLoading(false);
@@ -484,9 +512,20 @@ export const ResumeProvider = ({ children }) => {
             const configs = configurationsFromDocument(doc);
             setMeta(configs.map((c) => ({ id: c.id, name: c.name, lastModified: doc.updatedAtMs })));
             setActiveResumeId(configs[0]?.id || 'main_config');
-            setResumeData(ensureItemTimestamps(doc.career_data));
+            const career = ensureItemTimestamps(doc.career_data);
+            resumeDataRef.current = career;
+            setResumeData(career);
             const fmt = doc.resumes.resume_main.resume_PrintFormatting || {};
-            setUiSettings({ ...DEFAULT_UI_SETTINGS, ...fmt, lastModified: doc.updatedAtMs });
+            const vis = doc.resumes.resume_main.resume_PrintVisibility || {};
+            setUiSettings({
+                ...DEFAULT_UI_SETTINGS,
+                ...inMemoryPrintDefaults(),
+                ...fmt,
+                visibility_flags: vis,
+                visibility: vis,
+                isMain: true,
+                lastModified: doc.updatedAtMs
+            });
             setLoading(false);
             if (profileMaySync(sessionFromProfile(user))) {
                 void createExpoCoordinator(() => user).flushProfile(user.id);
@@ -506,7 +545,7 @@ export const ResumeProvider = ({ children }) => {
                 resume_Name: name,
                 resume_PopiaFieldMasks: { identity_Number: true, street_Number: true, street_Name: true },
                 resume_PrintVisibility: {},
-                resume_PrintFormatting: { ...DEFAULT_UI_SETTINGS }
+                resume_PrintFormatting: {}
             }
         });
         const saved = await coreStore.saveProfileDocument(user.id, doc);
@@ -523,26 +562,59 @@ export const ResumeProvider = ({ children }) => {
         if (!user) return;
         setActiveResumeId(id);
         const doc = await coreStore.loadProfileDocument(user.id);
-        setResumeData(ensureItemTimestamps(doc.career_data));
+        const switchedCareer = ensureItemTimestamps(doc.career_data);
+        resumeDataRef.current = switchedCareer;
+        setResumeData(switchedCareer);
         const target = doc.resumes.resume_targets.find((t) => t.resume_id === id);
-        const fmt = id === 'main_config' || !target
-            ? doc.resumes.resume_main.resume_PrintFormatting
-            : target.resume_data.resume_PrintFormatting;
-        setUiSettings({ ...DEFAULT_UI_SETTINGS, ...(fmt || {}), lastModified: doc.updatedAtMs });
+        const isMain = id === 'main_config' || !target;
+        const overlay = isMain ? doc.resumes.resume_main : target.resume_data;
+        const fmt = overlay.resume_PrintFormatting || {};
+        const vis = overlay.resume_PrintVisibility || {};
+        setUiSettings({
+            ...DEFAULT_UI_SETTINGS,
+            ...inMemoryPrintDefaults(),
+            ...(fmt || {}),
+            visibility_flags: vis,
+            visibility: vis,
+            isMain,
+            lastModified: doc.updatedAtMs
+        });
     };
 
-    // Update UI Settings (Auto-Save)
+    /** Layout / export / layout strip — session only, not written to local JSON or server. */
+    const patchSessionUiSettings = (patch) => {
+        setUiSettings((prev) => ({ ...prev, ...patch, lastModified: Date.now() }));
+    };
+
+    // Update UI Settings (Auto-Save) — persists section formatting + visibility, not layout/export.
     const updateUiSettings = async (newSettings) => {
         if (!user || !activeResumeId) return;
         const timestamp = Date.now();
         const settingsToSave = { ...newSettings, lastModified: timestamp };
         setUiSettings(settingsToSave);
         const doc = await coreStore.loadProfileDocument(user.id);
+        const visFlags = settingsToSave.visibility_flags || settingsToSave.visibility;
+        const { visibility_flags: _vf, visibility: _v, isMain: _im, lastModified: _lm, ...formatOnly } = settingsToSave;
+        const persistedFormat = stripEphemeralPrintOptions(formatOnly);
         if (activeResumeId === 'main_config') {
-            doc.resumes.resume_main.resume_PrintFormatting = { ...doc.resumes.resume_main.resume_PrintFormatting, ...settingsToSave };
+            doc.resumes.resume_main.resume_PrintFormatting = {
+                ...doc.resumes.resume_main.resume_PrintFormatting,
+                ...persistedFormat,
+            };
+            if (visFlags && typeof visFlags === 'object') {
+                doc.resumes.resume_main.resume_PrintVisibility = { ...(doc.resumes.resume_main.resume_PrintVisibility || {}), ...visFlags };
+            }
         } else {
             const target = doc.resumes.resume_targets.find((t) => t.resume_id === activeResumeId);
-            if (target) target.resume_data.resume_PrintFormatting = { ...target.resume_data.resume_PrintFormatting, ...settingsToSave };
+            if (target) {
+                target.resume_data.resume_PrintFormatting = {
+                    ...target.resume_data.resume_PrintFormatting,
+                    ...persistedFormat,
+                };
+                if (visFlags && typeof visFlags === 'object') {
+                    target.resume_data.resume_PrintVisibility = { ...(target.resume_data.resume_PrintVisibility || {}), ...visFlags };
+                }
+            }
         }
         await coreStore.saveProfileDocument(user.id, doc);
         if (profileMaySync(sessionFromProfile(user))) {
@@ -630,23 +702,110 @@ export const ResumeProvider = ({ children }) => {
         return next;
     };
 
-    // Update Resume Data (Auto-Save Logic with DB-Mapped Timestamps)
-    const updateResumeData = async (newData) => {
+    const IDLE_SAVE_MS = 40_000;
+    const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const pendingPersist = useRef<any>(null);
+    const lastEditAt = useRef(0);
+    const lastWrittenFingerprint = useRef<string | null>(null);
+    const userRef = useRef(user);
+    userRef.current = user;
+
+    const careerFingerprint = (data) => {
+        if (!data || typeof data !== 'object') return '';
+        const { updatedAt, updatedAtMs, ...rest } = data;
+        return JSON.stringify(rest);
+    };
+
+    const writeCareer = async (stampedData) => {
+        const currentUser = userRef.current;
+        if (!currentUser) return;
+        try {
+            const doc = await coreStore.saveMasterCareerData(stampedData, currentUser.id);
+            lastWrittenFingerprint.current = careerFingerprint(stampedData);
+            setMeta(configurationsFromDocument(doc).map((c) => ({ id: c.id, name: c.name, lastModified: stampedData.updatedAtMs })));
+            if (profileMaySync(sessionFromProfile(currentUser))) {
+                void createExpoCoordinator(() => currentUser).flushProfile(currentUser.id);
+            }
+            markSaveStatus(pendingPersist.current ? 'unsaved' : 'saved');
+        } catch (err) {
+            if (!pendingPersist.current) pendingPersist.current = stampedData;
+            markSaveStatus('error');
+        }
+    };
+
+    const flushResumeData = () => {
+        if (persistTimer.current) {
+            clearTimeout(persistTimer.current);
+            persistTimer.current = null;
+        }
+        const data = pendingPersist.current;
+        if (!data) return;
+        pendingPersist.current = null;
+        markSaveStatus('saving');
+        void writeCareer(data);
+    };
+
+    useEffect(() => {
+        const sub = AppState.addEventListener('change', (next) => {
+            if (next !== 'active') {
+                flushResumeData();
+                return;
+            }
+            if (pendingPersist.current && Date.now() - lastEditAt.current >= IDLE_SAVE_MS) {
+                flushResumeData();
+            }
+        });
+        return () => {
+            sub.remove();
+            flushResumeData();
+        };
+    }, []);
+
+    // Letters update the screen immediately. The record is written when typing stops, or when flushResumeData runs (field blur, leaving the app).
+    const updateResumeData = async (newDataOrUpdater) => {
+        if (identityMigrationLocked) return;
         if (!user || !activeResumeId) return;
         const timestamp = Date.now();
+        const base = resumeDataRef.current;
+        const raw =
+            typeof newDataOrUpdater === 'function'
+                ? newDataOrUpdater(base)
+                : newDataOrUpdater;
+        if (!raw) return;
+
         const stampedData = ensureItemTimestamps({
-            ...newData,
+            ...raw,
             updatedAt: new Date(timestamp).toISOString(),
             updatedAtMs: timestamp
         });
 
-        setResumeData(stampedData);
-        const current = await coreStore.loadProfileDocument(user.id);
-        const doc = await coreStore.saveProfileDocument(user.id, { ...current, career_data: stampedData });
-        setMeta(configurationsFromDocument(doc).map((c) => ({ id: c.id, name: c.name, lastModified: timestamp })));
-        if (profileMaySync(sessionFromProfile(user))) {
-            void createExpoCoordinator(() => user).flushProfile(user.id);
+        const fingerprint = careerFingerprint(stampedData);
+        const unchanged = fingerprint === careerFingerprint(resumeDataRef.current);
+        if (fingerprint === lastWrittenFingerprint.current) {
+            if (persistTimer.current) {
+                clearTimeout(persistTimer.current);
+                persistTimer.current = null;
+            }
+            pendingPersist.current = null;
+            markSaveStatus('saved');
+            if (!unchanged) {
+                resumeDataRef.current = stampedData;
+                setResumeData(stampedData);
+            }
+            return;
         }
+        if (unchanged && pendingPersist.current) return;
+
+        resumeDataRef.current = stampedData;
+        setResumeData(stampedData);
+        pendingPersist.current = stampedData;
+        markSaveStatus('unsaved');
+        lastEditAt.current = Date.now();
+        if (persistTimer.current) clearTimeout(persistTimer.current);
+        persistTimer.current = setTimeout(() => {
+            persistTimer.current = null;
+            flushResumeData();
+        }, IDLE_SAVE_MS);
     };
 
     // Toggle Item Selection for Targeted CV Views
@@ -731,9 +890,12 @@ export const ResumeProvider = ({ children }) => {
             loading,
             uiSettings,
             updateUiSettings,
+            patchSessionUiSettings,
             createResume,
             switchResume,
             updateResumeData,
+            flushResumeData,
+            saveStatus,
             toggleTargetedItemSelection,
             renameResume,
             deleteResume,

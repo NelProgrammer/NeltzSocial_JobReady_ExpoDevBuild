@@ -66,7 +66,10 @@ describe('FieldsSelection & Preview Visibility Integration via @jobready/core', 
     test('ResumeCompiler filters out hidden Soft Skills and Technical Skills from categories', () => {
         const config = {
             config_type: 'targeted',
-            visibility_flags: {},
+            visibility_flags: {
+                tech_2: false,
+                soft_2: false,
+            },
             format_switches: { TechFormat: 'comma', SoftFormat: 'comma' }
         };
 
@@ -85,7 +88,7 @@ describe('FieldsSelection & Preview Visibility Integration via @jobready/core', 
     test('ResumeCompiler filters out hidden References (Alice Smith hidden, Bob Jones included)', () => {
         const config = {
             config_type: 'targeted',
-            visibility_flags: {}
+            visibility_flags: { ref_1: false }
         };
 
         const doc: CompiledResumeDocument = ResumeCompiler.compile(mockResumeData, config);
@@ -107,7 +110,7 @@ describe('FieldsSelection & Preview Visibility Integration via @jobready/core', 
 
         const config = {
             config_type: 'targeted',
-            visibility_flags: {}
+            visibility_flags: { ref_1: false, ref_2: false }
         };
 
         const doc: CompiledResumeDocument = ResumeCompiler.compile(allHiddenData, config);
@@ -120,7 +123,9 @@ describe('FieldsSelection & Preview Visibility Integration via @jobready/core', 
         const maskConfig = {
             config_type: 'targeted',
             visibility_flags: {
-                pd_addr_mask_0: true
+                pd_addr_mask_0: true,
+                addr_2: false,
+                pd_addr_1: false,
             },
             format_switches: {
                 AddressFormat: 'comma',

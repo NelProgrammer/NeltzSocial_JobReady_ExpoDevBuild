@@ -9,22 +9,11 @@ export interface ExportResult {
     message: string;
 }
 
-/**
- * Generate a deterministic filename with layout name and timestamp
- */
-export const generateExportFileName = (layout: string = 'professional', format: string = 'pdf'): string => {
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = String(now.getMonth() + 1).padStart(2, '0');
-    const day = String(now.getDate()).padStart(2, '0');
-    const hours = String(now.getHours()).padStart(2, '0');
-    const minutes = String(now.getMinutes()).padStart(2, '0');
-    const seconds = String(now.getSeconds()).padStart(2, '0');
-    const ms = String(now.getMilliseconds()).padStart(3, '0');
+import { generateResumeExportFileName } from '@jobready/core';
 
-    const ext = format === 'word_text' ? 'docx' : format.startsWith('word') ? 'doc' : format === 'google_docs' ? 'doc' : 'pdf';
-    return `My_Resume_${layout.toUpperCase()}_${year}-${month}-${day}_${hours}-${minutes}-${seconds}-${ms}.${ext}`;
-};
+/** Generate a deterministic filename with active layout manifest id and timestamp. */
+export const generateExportFileName = (layoutManifestId: string = 'professional', format: string = 'pdf'): string =>
+    generateResumeExportFileName(layoutManifestId, format);
 
 /**
  * Direct save to Real Public Device Storage (Documents or Downloads)

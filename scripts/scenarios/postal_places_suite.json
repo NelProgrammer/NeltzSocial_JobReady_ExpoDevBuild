@@ -15,6 +15,12 @@
       "delayMs": 800
     },
     {
+      "description": "Scroll Addresses card above bottom footer",
+      "action": "swipe",
+      "coords": "500 1800 500 800 400",
+      "delayMs": 1000
+    },
+    {
       "description": "Tap Addresses card by label",
       "action": "tap-text",
       "text": "Addresses",
@@ -24,19 +30,7 @@
       "description": "Capture expanded Addresses view",
       "action": "capture",
       "output": "proof_addresses_expanded.png",
-      "expect": ["Address 1"]
-    },
-    {
-      "description": "Scroll address fields into view",
-      "action": "swipe",
-      "coords": "500 1800 500 800 400",
-      "delayMs": 1200
-    },
-    {
-      "description": "Capture address input fields",
-      "action": "capture",
-      "output": "proof_address_inputs.png",
-      "expect": ["Career Data"],
+      "expect": ["Suburb / Township", "Postal Code (4 Digits)", "Matching Suburbs & Cities"],
       "forbid": ["Are you sure you want to close JobReady"]
     }
   ]

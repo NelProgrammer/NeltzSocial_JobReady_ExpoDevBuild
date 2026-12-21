@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useContext } from 'react';
 import { Dropdown } from 'react-native-element-dropdown';
 import { useThemeContext } from '../../context/ThemeContext';
+import { ResumeContext } from '../../context/ResumeContext';
 
 interface ThemedDropdownProps {
     data: any[];
@@ -35,6 +36,7 @@ export const ThemedDropdown: React.FC<ThemedDropdownProps> = ({
     ...rest
 }) => {
     const { theme } = useThemeContext();
+    const resume = useContext(ResumeContext) as { flushResumeData?: () => void } | null;
 
     return (
         <Dropdown
@@ -44,7 +46,10 @@ export const ThemedDropdown: React.FC<ThemedDropdownProps> = ({
             valueField={valueField}
             placeholder={placeholder}
             value={value}
-            onChange={onChange}
+            onChange={(item) => {
+                onChange(item);
+                resume?.flushResumeData?.();
+            }}
             disable={disable}
             dropdownPosition={dropdownPosition}
             search={search}

@@ -5,7 +5,7 @@
     "identity": { "idNumber": "9505050082088" },
     "contact": { "Email": "lerato.dlamini@example.co.za", "Phone": "0835550199" },
     "demographics": { "Nationality": "South African", "Gender": "Female", "MaritalStatus": "Single" },
-    "languages": [{ "Language": "Sesotho", "proficiency": "Native / Bilingual", "visible": true }],
+    "languages": [{ "Language": "Sesotho", "proficiency": "Native", "visible": true }],
     "addresses": [
       {
         "id": "addr_lerato",

@@ -82,14 +82,14 @@ describe('AuthContext Javascript Integration Tests', () => {
 
     // Check react state update
     expect(authContextHandle.user).not.toBeNull();
-    expect(authContextHandle.user.name).toBe('Nelson Programmer');
+    expect(authContextHandle.user.name).toBe('Nelson_Programmer');
     expect(authContextHandle.profiles.length).toBe(1);
 
     // Verify it is committed to mock storage
     const rawProfiles = await AsyncStorage.getItem(Storage.KEYS.PROFILES);
     const parsedProfiles = JSON.parse(rawProfiles);
     expect(parsedProfiles.length).toBe(1);
-    expect(parsedProfiles[0].name).toBe('Nelson Programmer');
+    expect(parsedProfiles[0].name).toBe('Nelson_Programmer');
   });
 
   test('Logout: terminates active user session and clears stored active ID', async () => {

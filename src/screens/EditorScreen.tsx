@@ -1,4 +1,4 @@
-import React, { useContext, useState } from 'react';
+import React, { useCallback, useContext, useState } from 'react';
 import { View, StyleSheet, TouchableOpacity, Alert } from 'react-native';
 import { createMaterialTopTabNavigator } from '@react-navigation/material-top-tabs';
 import { Text, Button, Portal, Dialog, RadioButton } from 'react-native-paper';
@@ -16,7 +16,8 @@ import { useThemeContext } from '../context/ThemeContext';
 import { createMockResumeData } from '../testing/testUtils';
 import { buildCareerJsonBackup, careerJsonBackupFileName } from '@jobready/core';
 import ExportActionModal from '../components/export/ExportActionModal';
-import ResumePipelineFooter from '../components/resume/ResumePipelineFooter';
+import ResumePipelineFooter, { PIPELINE_FOOTER_BODY_CLEARANCE } from '../components/resume/ResumePipelineFooter';
+import ResumePipelineRoadmap from '../components/resume/ResumePipelineRoadmap';
 
 const Tab = createMaterialTopTabNavigator();
 
@@ -27,7 +28,17 @@ type EditorScreenProps = {
 
 const EditorScreen: React.FC<EditorScreenProps> = ({ route, navigation }) => {
   const resumeCtx = useContext(ResumeContext) as any;
-  const { resumeData, updateResumeData, uiSettings, updateUiSettings } = resumeCtx;
+  const { resumeData, updateResumeData, uiSettings, updateUiSettings, flushResumeData, saveStatus } = resumeCtx;
+  const saveStatusLabel =
+    saveStatus === 'unsaved' ? 'Unsaved changes'
+      : saveStatus === 'saving' ? 'Saving…'
+        : saveStatus === 'error' ? 'Could not save'
+          : 'Saved';
+  const saveStatusColor =
+    saveStatus === 'unsaved' ? '#fbbf24'
+      : saveStatus === 'saving' ? '#93c5fd'
+        : saveStatus === 'error' ? '#f87171'
+          : '#34d399';
   const { theme } = useThemeContext();
   const insets = useSafeAreaInsets();
 
@@ -39,6 +50,11 @@ const EditorScreen: React.FC<EditorScreenProps> = ({ route, navigation }) => {
   const [backupText, setBackupText] = useState('');
 
   const toggleColorScheme = uiSettings?.toggleColorScheme || 'semantic';
+  const renderPersonal = useCallback(() => <PersonalDetails isEditMode={isEditMode} />, [isEditMode]);
+  const renderEducation = useCallback(() => <Education isEditMode={isEditMode} />, [isEditMode]);
+  const renderExperience = useCallback(() => <Experience isEditMode={isEditMode} />, [isEditMode]);
+  const renderReferences = useCallback(() => <References isEditMode={isEditMode} />, [isEditMode]);
+  const renderSkills = useCallback(() => <Skills isEditMode={isEditMode} />, [isEditMode]);
 
   const downloadJsonBackup = async () => {
     try {
@@ -92,52 +108,68 @@ const EditorScreen: React.FC<EditorScreenProps> = ({ route, navigation }) => {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.bgDark, paddingTop: Math.max(insets.top, 16) + 8 }]}>
-      {/* Header Banner */}
-      <View style={[styles.headerBanner, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
-        <View style={styles.headerRow}>
-          <TouchableOpacity style={[styles.navBtn, { backgroundColor: theme.bgDark, borderColor: theme.border }]} onPress={() => navigation.navigate('Hub')} activeOpacity={0.7}>
-            <MaterialCommunityIcons name="arrow-left" size={20} color={theme.textPrimary} />
-          </TouchableOpacity>
-          
-          <View style={{ alignItems: 'center' }}>
-            <Text style={{ color: '#fff', fontSize: 16, fontWeight: 'bold' }}>Career Data</Text>
-            <Text style={{ color: isEditMode ? '#10b981' : '#f87171', fontSize: 11, fontWeight: '600' }}>
-              {isEditMode ? "📝 Edit Mode — Type fields or manage entries" : "🔒 Read Only Mode — Tap Pencil to unlock inputs"}
-            </Text>
-          </View>
-
-          {/* Edit Mode Toggle Button (Green = Edit Mode Unlocked / Red = Read Only Locked) */}
-          <TouchableOpacity
-            style={[
-              styles.navBtn,
-              {
-                backgroundColor: isEditMode ? '#10b981' : '#ef4444',
-                borderColor: isEditMode ? '#059669' : '#dc2626'
-              }
-            ]}
-            onPress={() => setIsEditMode(!isEditMode)}
-            activeOpacity={0.7}
-          >
-            <MaterialCommunityIcons name={isEditMode ? "pencil" : "pencil-off"} size={18} color="#fff" />
-          </TouchableOpacity>
-        </View>
-
-        <Text style={[styles.subtitleCentered, { color: isEditMode ? '#10b981' : '#f87171', fontWeight: 'bold' }]}>
-          {isEditMode ? "Edit Mode Active: Form inputs unlocked for typing" : "Read Only Mode Active: Inputs locked. Tap Pencil above to edit"}
-        </Text>
-        <Button
-          mode="outlined"
-          icon="database-export"
-          onPress={downloadJsonBackup}
-          textColor={theme.textPrimary}
-          style={{ marginTop: 8, borderRadius: 16, borderColor: theme.border }}
+      <ResumePipelineRoadmap
+        activeStep="editor"
+        theme={theme}
+        onNavigate={(id) => {
+          if (id === 'editor') return;
+          if (id === 'export') {
+            navigation.navigate('Preview', { focusExport: true });
+            return;
+          }
+          const routes: Record<string, string> = {
+            visibility: 'FieldsSelection',
+            formatting: 'Formatting',
+            preview: 'Preview',
+          };
+          if (routes[id]) navigation.navigate(routes[id]);
+        }}
+      />
+      <View style={[styles.iconToolbar, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
+        <TouchableOpacity
+          style={[
+            styles.toolbarIcon,
+            {
+              borderColor: isEditMode ? '#059669' : '#dc2626',
+              backgroundColor: isEditMode ? '#10b981' : '#ef4444',
+            },
+          ]}
+          onPress={() => setIsEditMode(!isEditMode)}
+          accessibilityLabel={isEditMode ? 'Edit mode on' : 'Read only'}
         >
-          Download JSON Backup
-        </Button>
+          <MaterialCommunityIcons name={isEditMode ? 'pencil' : 'pencil-off'} size={20} color="#fff" />
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.toolbarIcon, { borderColor: theme.border, backgroundColor: theme.bgDark }]}
+          onPress={() => Alert.alert('Import', 'Import from file is available on web Career Data for now.')}
+          accessibilityLabel="Import file"
+        >
+          <MaterialCommunityIcons name="folder-upload-outline" size={20} color={theme.textPrimary} />
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.toolbarIcon, { borderColor: theme.border, backgroundColor: theme.bgDark }]}
+          onPress={() => flushResumeData && flushResumeData()}
+          accessibilityLabel="Save data"
+        >
+          <MaterialCommunityIcons name="content-save-outline" size={20} color={theme.textPrimary} />
+        </TouchableOpacity>
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[styles.saveStatus, { color: saveStatusColor }]}
+        >
+          {saveStatusLabel}
+        </Text>
+        <TouchableOpacity
+          style={[styles.toolbarIcon, { borderColor: theme.border, backgroundColor: theme.bgDark }]}
+          onPress={downloadJsonBackup}
+          accessibilityLabel="Download JSON backup"
+        >
+          <MaterialCommunityIcons name="database-export" size={20} color={theme.textPrimary} />
+        </TouchableOpacity>
       </View>
 
       {/* Body Card Container wrapping Top Tab Navigator */}
-      <View style={[styles.bodyCard, { backgroundColor: theme.bgDark, borderColor: theme.border, marginBottom: 60 + Math.max(insets.bottom, 0) }]}>
+      <View style={[styles.bodyCard, { backgroundColor: theme.bgDark, borderColor: theme.border, marginBottom: PIPELINE_FOOTER_BODY_CLEARANCE + Math.max(insets.bottom, 0) }]}>
         <Tab.Navigator
           screenOptions={{
             tabBarScrollEnabled: true,
@@ -148,21 +180,11 @@ const EditorScreen: React.FC<EditorScreenProps> = ({ route, navigation }) => {
           }}
         >
           {/* Exact Tab Order: Personal -> Education -> Experience -> References -> Skills */}
-          <Tab.Screen name="Personal">
-            {() => <PersonalDetails isEditMode={isEditMode} />}
-          </Tab.Screen>
-          <Tab.Screen name="Education">
-            {() => <Education isEditMode={isEditMode} />}
-          </Tab.Screen>
-          <Tab.Screen name="Experience">
-            {() => <Experience isEditMode={isEditMode} />}
-          </Tab.Screen>
-          <Tab.Screen name="References">
-            {() => <References isEditMode={isEditMode} />}
-          </Tab.Screen>
-          <Tab.Screen name="Skills">
-            {() => <Skills isEditMode={isEditMode} />}
-          </Tab.Screen>
+          <Tab.Screen name="Personal">{renderPersonal}</Tab.Screen>
+          <Tab.Screen name="Education">{renderEducation}</Tab.Screen>
+          <Tab.Screen name="Experience">{renderExperience}</Tab.Screen>
+          <Tab.Screen name="References">{renderReferences}</Tab.Screen>
+          <Tab.Screen name="Skills">{renderSkills}</Tab.Screen>
         </Tab.Navigator>
       </View>
 
@@ -171,7 +193,7 @@ const EditorScreen: React.FC<EditorScreenProps> = ({ route, navigation }) => {
         navigation={navigation}
         theme={theme}
         insets={insets}
-        onTrailingPress={() => setSettingsDialogVisible(true)}
+        onSettingsPress={() => setSettingsDialogVisible(true)}
       />
 
       {/* Settings Gear Modal */}
@@ -242,6 +264,31 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  iconToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-evenly',
+    gap: 8,
+    marginHorizontal: 8,
+    marginBottom: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  toolbarIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  saveStatus: {
+    minWidth: 108,
+    fontSize: 12,
+    fontWeight: '700',
+  },
   navBtn: {
     width: 36,
     height: 36,
@@ -260,7 +307,7 @@ const styles = StyleSheet.create({
     flex: 1,
     marginHorizontal: 8,
     marginTop: 8,
-    marginBottom: 60,
+    marginBottom: PIPELINE_FOOTER_BODY_CLEARANCE,
     borderRadius: 16,
     borderWidth: 1,
     overflow: 'hidden',
