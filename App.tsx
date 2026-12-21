@@ -9,6 +9,7 @@ import EditorScreen from './src/screens/EditorScreen';
 import FieldsSelectionScreen from './src/screens/FieldsSelectionScreen';
 import FormattingScreen from './src/screens/FormattingScreen';
 import PreviewScreen from './src/screens/PreviewScreen';
+import LayoutLabScreen from './src/screens/LayoutLabScreen';
 import PDFWorkbenchScreen from './src/screens/PDFWorkbenchScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import PublishReviewScreen from './src/screens/PublishReviewScreen';
@@ -70,6 +71,11 @@ function NavigationStack() {
       <Stack.Screen
         name="Preview"
         component={PreviewScreen}
+        options={{ headerShown: false }}
+      />
+      <Stack.Screen
+        name="LayoutLab"
+        component={LayoutLabScreen}
         options={{ headerShown: false }}
       />
       <Stack.Screen

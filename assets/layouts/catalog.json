@@ -1,0 +1,67 @@
+{
+  "catalogVersion": 1,
+  "updatedAt": "2026-11-28T18:00:00Z",
+  "layouts": [
+    {
+      "id": "professional",
+      "version": 1,
+      "displayName": "Professional",
+      "status": "active",
+      "engine": "builtin_theme_v1",
+      "themeToken": "professional",
+      "bundled": true
+    },
+    {
+      "id": "modern",
+      "version": 1,
+      "displayName": "Modern",
+      "status": "active",
+      "engine": "builtin_theme_v1",
+      "themeToken": "modern",
+      "bundled": true
+    },
+    {
+      "id": "minimalist",
+      "version": 1,
+      "displayName": "Minimalist",
+      "status": "active",
+      "engine": "builtin_theme_v1",
+      "themeToken": "minimalist",
+      "bundled": true
+    },
+    {
+      "id": "chronological",
+      "version": 1,
+      "displayName": "Chronological",
+      "status": "active",
+      "engine": "builtin_theme_v1",
+      "themeToken": "chronological",
+      "bundled": true
+    },
+    {
+      "id": "functional",
+      "version": 1,
+      "displayName": "Functional",
+      "status": "active",
+      "engine": "builtin_theme_v1",
+      "themeToken": "functional",
+      "bundled": true
+    },
+    {
+      "id": "sidebar_25_75_v1",
+      "version": 1,
+      "displayName": "Sidebar 25/75",
+      "status": "active",
+      "engine": "manifest_v1",
+      "bundled": true,
+      "columns": [
+        { "id": "sidebar", "widthPercent": 28, "style": { "background": "#f4f6f8", "color": "#2c3e50" } },
+        { "id": "main", "widthPercent": 72 }
+      ],
+      "regions": [
+        { "columnId": "sidebar", "slots": ["header", "demographics", "languages"] },
+        { "columnId": "main", "slots": ["summary", "experience", "education", "skills", "references", "extra"] }
+      ]
+    }
+  ]
+}

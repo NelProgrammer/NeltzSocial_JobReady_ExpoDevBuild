@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Platform, StyleSheet, ActivityIndicator, Animated } from 'react-native';
+import { View, Platform, StyleSheet, ActivityIndicator, Animated, useWindowDimensions } from 'react-native';
 import { Text } from 'react-native-paper';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Device from 'expo-device';
@@ -27,9 +27,30 @@ const SmartPreviewer = ({
     mode = 'resume', 
     buildList = [],
     fitMode = 'a4', // 'a4' (A4 proportional default), 'page' (100% fit), 'width' (Fill width)
+    /** Scroll inside PDF viewer only — does not affect manifest HTML or native vignette. */
     enableScroll = true,
-    uiSettings = null
+    uiSettings = null,
+    layoutEngine = null,
+    manifestPreviewHtml = null,
+    /** When set, never fall back to legacy vignette (GP-8b Core HTML only). */
+    layoutManifestId = null,
+    /** Parent preview host height — fills the page area instead of a fixed min height. */
+    previewViewportHeight = null,
 }: any) => {
+    const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+    const htmlPreviewMinHeight = Math.max(420, Math.min(720, Math.floor(windowHeight * 0.5)));
+    const layoutHtmlHostHeight =
+        typeof previewViewportHeight === 'number' && previewViewportHeight > 0
+            ? previewViewportHeight
+            : htmlPreviewMinHeight;
+    const sheetWidth = 794;
+    const sheetMinHeight = 1123;
+    const layoutScale =
+        fitMode === 'width'
+            ? Math.min((windowWidth - 24) / sheetWidth, 1.12)
+            : fitMode === 'page'
+              ? Math.min((windowWidth - 24) / sheetWidth, layoutHtmlHostHeight / sheetMinHeight, 1)
+              : Math.min(((windowWidth - 24) / sheetWidth) * 0.92, 1);
     const [engineState, setEngineState] = useState('evaluating'); // 'vignette', 'pdf', 'pdf_webview', 'web_iframe'
     const [pdfError, setPdfError] = useState(false);
     const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -50,6 +71,22 @@ const SmartPreviewer = ({
     
     useEffect(() => {
         const evaluateSystem = () => {
+            // Built-in themes use document-root; manifest_v1 also has layout-sheet (GP-8b Core HTML path).
+            const hasLayoutHtml =
+                typeof manifestPreviewHtml === 'string' &&
+                manifestPreviewHtml.length > 200 &&
+                (manifestPreviewHtml.includes('document-root') ||
+                    manifestPreviewHtml.includes('layout-sheet'));
+            if (hasLayoutHtml) {
+                setEngineState('layout_html');
+                return;
+            }
+
+            if (layoutManifestId && mode === 'resume') {
+                setEngineState('layout_html_pending');
+                return;
+            }
+
             if (Platform.OS === 'web') {
                 if (pdfUri || exportFormat === 'pdf') {
                     setEngineState('web_iframe');
@@ -72,7 +109,7 @@ const SmartPreviewer = ({
         };
 
         evaluateSystem();
-    }, [exportFormat, pdfUri, mode, pdfError]);
+    }, [exportFormat, pdfUri, mode, pdfError, layoutEngine, manifestPreviewHtml, layoutManifestId]);
 
     let content = null;
 
@@ -81,6 +118,38 @@ const SmartPreviewer = ({
             <View style={styles.center}>
                 <ActivityIndicator size="large" color="#6200ee" />
                 <Text style={styles.loadingText}>Assessing rendering constraints...</Text>
+            </View>
+        );
+    } else if (engineState === 'layout_html_pending') {
+        content = (
+            <View style={[styles.center, { minHeight: layoutHtmlHostHeight }]}>
+                <ActivityIndicator size="large" color="#6200ee" />
+                <Text style={styles.loadingText}>Loading layout preview…</Text>
+            </View>
+        );
+    } else if (engineState === 'layout_html') {
+        const frameW = Math.round(sheetWidth * layoutScale);
+        const frameH = Math.round(sheetMinHeight * layoutScale);
+        content = (
+            <View style={[styles.htmlPreviewOuter, { height: layoutHtmlHostHeight, justifyContent: 'flex-start', alignItems: 'center' }]}>
+                <View style={{ width: frameW, height: frameH, overflow: 'hidden' }}>
+                    <WebView
+                        key={manifestPreviewHtml ? manifestPreviewHtml.length : 0}
+                        source={{ html: manifestPreviewHtml || '<html><body></body></html>' }}
+                        style={{
+                            width: sheetWidth,
+                            height: sheetMinHeight,
+                            transform: [{ scale: layoutScale }],
+                            backgroundColor: 'transparent',
+                        }}
+                        originWhitelist={['*']}
+                        scrollEnabled={enableScroll}
+                        nestedScrollEnabled
+                        setBuiltInZoomControls={false}
+                        backgroundColor="transparent"
+                        androidLayerType="hardware"
+                    />
+                </View>
             </View>
         );
     } else if (engineState === 'vignette') {
@@ -221,17 +290,28 @@ const styles = StyleSheet.create({
         height: '100%',
         alignSelf: 'flex-start',
     },
+    htmlPreviewOuter: {
+        flex: 1,
+        width: '100%',
+        alignSelf: 'stretch',
+        backgroundColor: 'transparent',
+    },
+    htmlPreviewInner: {
+        flex: 1,
+        width: '100%',
+        backgroundColor: 'transparent',
+    },
     wrapper: {
         flex: 1,
         width: '100%',
-        height: '100%',
-        alignSelf: 'flex-start',
+        minHeight: 0,
+        alignSelf: 'stretch',
         justifyContent: 'flex-start',
-        alignItems: 'flex-start',
+        alignItems: 'stretch',
         borderRadius: 4,
         overflow: 'hidden',
         borderWidth: 2,
-        borderColor: 'transparent'
+        borderColor: 'transparent',
     },
     glowingEdge: {
         borderColor: '#A855F7',

@@ -35,7 +35,6 @@ export const createMockResumeData = (overrides?: Partial<ResumeData>): ResumeDat
     },
     licensing: {
       Drivers: 'Code 8 (EB)',
-      DriversVisible: true,
     },
     demographics: {
       Nationality: 'South African',

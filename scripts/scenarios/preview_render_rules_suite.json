@@ -1,0 +1,25 @@
+{
+  "name": "Preview render rules GP/CC (sidebar manifest)",
+  "description": "M-PR-7 mobile: manifest_v1 sidebar preview; forbid visibility strings; PDF-match toggle reachable. Run scripts/run_core_preview_qa.ps1 first.",
+  "package": "com.neltzsocial.jobready.offline",
+  "skipLaunch": true,
+  "steps": [
+    { "description": "Core Tier 2 gate", "action": "run-core-preview-qa", "delayMs": 0 },
+    { "description": "Clean launch (demo profile)", "action": "clear-app", "delayMs": 800 },
+    { "description": "Dismiss exit dialog", "action": "dismiss-exit", "delayMs": 400 },
+    { "description": "Cold-start paint", "action": "wait", "delayMs": 8000 },
+    { "description": "Hub ready", "action": "assert-ui", "expect": ["JobReady Hub", "Resume Builder"] },
+    { "description": "Open Resume Builder", "action": "tap-target", "target": "resumebuilder", "delayMs": 2000 },
+    { "description": "Field Visibility", "action": "tap-target", "target": "field_visibility_btn", "delayMs": 1200 },
+    { "description": "Formatting & Layout", "action": "tap-target", "target": "formatting_btn", "delayMs": 1200 },
+    { "description": "Resume Preview", "action": "tap-target", "target": "resume_preview_btn", "delayMs": 2500 },
+    { "description": "Preview step visible", "action": "assert-ui", "expect": ["Resume Preview", "Sidebar 25/75"] },
+    { "description": "Select Sidebar 25/75 layout", "action": "tap-ui", "target": "Sidebar 25/75", "delayMs": 2000 },
+    { "description": "Open preview settings", "action": "tap-accessibility", "target": "Settings", "delayMs": 900 },
+    { "description": "Settings sheet open", "action": "assert-ui", "expect": ["Preview Settings", "Layout Editor"] },
+    { "description": "Close settings", "action": "tap-ui", "target": "Close Settings", "delayMs": 1000 },
+    { "description": "No catalogue / raw address enums in tree", "action": "assert-ui", "expect": ["Resume Preview"], "forbid": ["Home / Physical", "Include drivers", "Mask (POPIA)"] },
+    { "description": "Toggle PDF-match preview", "action": "tap-accessibility", "target": "Preview matches PDF", "delayMs": 800, "optional": true },
+    { "description": "Capture sidebar preview proof", "action": "capture", "output": "suite_preview_render_rules_sidebar.png", "expect": ["Resume Preview"], "forbid": ["Home / Physical", "Include drivers"] }
+  ]
+}

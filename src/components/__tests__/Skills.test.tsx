@@ -16,10 +16,10 @@ export interface ResumeSkills {
 // Pure logic unit test suite for Skills data normalization & state transformations
 describe('Skills Data Normalization Unit & Integration Logic Tests', () => {
     const getSkillItems = (skills: ResumeSkills, field: keyof ResumeSkills): SkillItem[] => {
-        const raw = skills[field];
+        const raw: unknown = skills[field];
         if (Array.isArray(raw)) return raw.filter((item) => item && typeof item === 'object') as SkillItem[];
         if (typeof raw !== 'string') return [];
-        return raw.split(/[\n,]+/).map((line) => line.replace(/^[-•*]\s*/, '').trim()).filter(Boolean).map((name, idx) => ({
+        return raw.split(/[\n,]+/).map((line: string) => line.replace(/^[-•*]\s*/, '').trim()).filter(Boolean).map((name: string, idx: number) => ({
             id: `sk_${String(field).toLowerCase()}_${idx}`,
             name,
             text: name,

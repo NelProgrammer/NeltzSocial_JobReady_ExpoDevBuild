@@ -547,6 +547,38 @@ function Invoke-Step($step, [string]$targetDev) {
                 Tap-UiText $targetDev $label
             }
         }
+        "tap-ui" {
+            if (-not $step.target) { Fail-Step "tap-ui missing target"; break }
+            $opt = ($step.optional -eq $true)
+            if ($opt) { Tap-UiText $targetDev ([string]$step.target) -Optional }
+            else { Tap-UiText $targetDev ([string]$step.target) }
+        }
+        "tap-accessibility" {
+            if (-not $step.target) { Fail-Step "tap-accessibility missing target"; break }
+            $opt = ($step.optional -eq $true)
+            if ($opt) { Tap-UiText $targetDev ([string]$step.target) -Optional }
+            else { Tap-UiText $targetDev ([string]$step.target) }
+        }
+        "tap-footer" {
+            $key = ([string]$step.target).ToLower()
+            $footerMap = @{
+                editor      = "Career Data"
+                visibility  = "Field Visibility"
+                formatting  = "Formatting & Layout"
+                preview     = "Resume Preview"
+                export      = "Export File"
+            }
+            $label = $footerMap[$key]
+            if (-not $label) { Fail-Step "Unknown tap-footer target '$key'"; break }
+            Tap-UiText $targetDev $label
+        }
+        "run-core-preview-qa" {
+            $qa = Join-Path $WorkspaceRoot "scripts\run_core_preview_qa.ps1"
+            if (-not (Test-Path $qa)) { Fail-Step "Missing $qa"; break }
+            Write-Host "  Running Core preview QA..." -ForegroundColor Cyan
+            & $qa
+            if ($LASTEXITCODE -ne 0) { Fail-Step "Core preview QA failed (see output)." }
+        }
         "tap-tab" {
             $tabName = ([string]$step.target).ToLower()
             $label = $tabLabels[$tabName]

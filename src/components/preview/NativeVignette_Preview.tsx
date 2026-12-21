@@ -53,7 +53,7 @@ const NativeVignette_Preview: React.FC<NativeVignetteProps> = ({ data, layout = 
     const doc: CompiledResumeDocument = compileResume(data, uiSettings);
     const { header, summary, demographics = [], workExperience = [], education = {}, skills = { categories: [], displayFormat: 'bullet' }, languages = [], references = [], extraSections = [], density } = doc;
 
-    const fullName = header.fullName || 'Job Applicant';
+    const fullName = (header.fullName || '').trim();
     const contactElements = header.contactItems.map(c => c.displayString);
     const contactSep = header.contactSeparator || ' • ';
     const addressText = header.addressLine || '';
@@ -89,7 +89,7 @@ const NativeVignette_Preview: React.FC<NativeVignetteProps> = ({ data, layout = 
         if (layout === 'modern') {
             return (
                 <View style={[styles.headerModern, { marginHorizontal: -pagePadding, marginTop: -pagePadding, padding: pagePadding }]}>
-                    <Text style={[styles.nameModern, { fontSize: nameFontSize }]}>{fullName}</Text>
+                    {fullName ? <Text style={[styles.nameModern, { fontSize: nameFontSize }]}>{fullName}</Text> : null}
                     <View style={[styles.contactRowModern, isContactBullet && { flexDirection: 'column', gap: 3 }]}>
                         {contactElements.map((c, i) => (
                             <Text key={i} style={styles.contactTextModern}>{isContactBullet ? `• ${c}` : c}</Text>
@@ -105,7 +105,7 @@ const NativeVignette_Preview: React.FC<NativeVignetteProps> = ({ data, layout = 
         } else if (layout === 'minimalist') {
             return (
                 <View style={styles.headerMinimalist}>
-                    <Text style={[styles.nameMinimalist, { fontSize: nameFontSize - 2 }]}>{fullName}</Text>
+                    {fullName ? <Text style={[styles.nameMinimalist, { fontSize: nameFontSize - 2 }]}>{fullName}</Text> : null}
                     <Divider style={{ marginVertical: 8 }} />
                     {contactElements.length > 0 && (
                         isContactBullet ? (
@@ -131,8 +131,10 @@ const NativeVignette_Preview: React.FC<NativeVignetteProps> = ({ data, layout = 
             return (
                 <View style={styles.headerChrono}>
                     <View style={styles.headerChronoMain}>
-                        <Text style={[styles.nameChrono, { fontSize: nameFontSize }]}>{fullName}</Text>
-                        <Text style={styles.titleChrono}>{workExperience[0]?.role || 'Professional'}</Text>
+                        {fullName ? <Text style={[styles.nameChrono, { fontSize: nameFontSize }]}>{fullName}</Text> : null}
+                        {workExperience[0]?.role ? (
+                            <Text style={styles.titleChrono}>{workExperience[0].role}</Text>
+                        ) : null}
                         {addressText ? (
                             <Text style={[styles.contactTextChrono, { marginTop: 4 }]}>📍 {addressText}</Text>
                         ) : null}
@@ -149,7 +151,7 @@ const NativeVignette_Preview: React.FC<NativeVignetteProps> = ({ data, layout = 
         } else if (layout === 'functional') {
             return (
                 <View style={styles.headerFunc}>
-                    <Text style={[styles.nameFunc, { fontSize: nameFontSize + 4 }]}>{fullName}</Text>
+                    {fullName ? <Text style={[styles.nameFunc, { fontSize: nameFontSize + 4 }]}>{fullName}</Text> : null}
                     <View style={styles.funcDivider} />
                     {contactElements.length > 0 && (
                         isContactBullet ? (
@@ -172,7 +174,7 @@ const NativeVignette_Preview: React.FC<NativeVignetteProps> = ({ data, layout = 
         } else {
             return (
                 <View style={styles.headerPro}>
-                    <Text style={[styles.namePro, { fontSize: nameFontSize }]}>{fullName}</Text>
+                    {fullName ? <Text style={[styles.namePro, { fontSize: nameFontSize }]}>{fullName}</Text> : null}
                     <View style={[styles.contactRowPro, isContactBullet && { flexDirection: 'column' }]}>
                         {contactElements.length > 0 && (
                             isContactBullet ? (
@@ -221,7 +223,14 @@ const NativeVignette_Preview: React.FC<NativeVignetteProps> = ({ data, layout = 
     const isDemoComma = uiSettings?.DemoFormat === 'comma';
 
     return (
-        <ScrollView accessible accessibilityLabel={accessibilitySummary} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        <ScrollView
+            style={styles.previewScroll}
+            accessible
+            accessibilityLabel={accessibilitySummary}
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator
+            nestedScrollEnabled
+        >
             <View style={[styles.glowWrapper, glow && { borderColor: glowColor, borderWidth: 4, elevation: 15 }]}>
                 <Surface style={[styles.page, { width: pageWidth, minHeight: pageHeight, padding: pagePadding }]} elevation={4}>
                 {renderHeader()}
@@ -331,7 +340,7 @@ const NativeVignette_Preview: React.FC<NativeVignetteProps> = ({ data, layout = 
                         {education.highschool && (education.highschool.schoolName || education.highschool.department || education.highschool.yearCompleted) ? (
                             <View style={styles.entry}>
                                 <View style={styles.entryHeader}>
-                                    <Text style={styles.entryTitle} numberOfLines={2}>{education.highschool.schoolName || education.highschool.department || 'High School'}</Text>
+                                    <Text style={styles.entryTitle} numberOfLines={2}>{education.highschool.schoolName || education.highschool.department || ''}</Text>
                                     {education.highschool.yearCompleted ? <Text style={styles.entryDate}>{education.highschool.yearCompleted}</Text> : null}
                                 </View>
                                 <Text style={styles.entrySubTitle}>{[education.highschool.grade, education.highschool.stream ? `Stream: ${education.highschool.stream}` : ''].filter(Boolean).join(' · ')}</Text>
@@ -474,7 +483,8 @@ const NativeVignette_Preview: React.FC<NativeVignetteProps> = ({ data, layout = 
 };
 
 const styles = StyleSheet.create({
-    scrollContent: { padding: VIGNETTE_PADDING, alignItems: 'center', justifyContent: 'center' },
+    previewScroll: { flex: 1, width: '100%', alignSelf: 'stretch' },
+    scrollContent: { padding: VIGNETTE_PADDING, alignItems: 'center', justifyContent: 'flex-start', flexGrow: 1 },
     glowWrapper: {
         borderRadius: 4,
         overflow: 'visible',

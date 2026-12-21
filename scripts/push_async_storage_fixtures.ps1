@@ -33,4 +33,4 @@ if ($LASTEXITCODE -ne 0) {
     throw "run-as inject failed (install a debuggable APK for fixture injection): $out"
 }
 
-Write-Host "[OK] Injected AsyncStorage fixtures into $Package on $Device" -ForegroundColor Green
+Write-Host "[OK] Injected canonical ns_jr_data_userProfile_* fixtures into $Package on $Device" -ForegroundColor Green

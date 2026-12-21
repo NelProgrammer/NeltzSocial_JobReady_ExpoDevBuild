@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useContext } from 'react';
 import { TextInput as PaperTextInput, TextInputProps } from 'react-native-paper';
 import { useThemeContext } from '../../context/ThemeContext';
+import { ResumeContext } from '../../context/ResumeContext';
 
 export interface ThemedTextInputProps extends TextInputProps {
     customBorderColor?: string;
@@ -12,7 +13,8 @@ export const ThemedTextInput: React.FC<ThemedTextInputProps> & {
     Affix: typeof PaperTextInput.Affix;
 } = (props) => {
     const { theme } = useThemeContext();
-    const { style, mode = "outlined", ...rest } = props;
+    const resume = useContext(ResumeContext) as { flushResumeData?: () => void } | null;
+    const { style, mode = "outlined", onBlur, ...rest } = props;
 
     return (
         <PaperTextInput
@@ -39,6 +41,10 @@ export const ThemedTextInput: React.FC<ThemedTextInputProps> & {
                 style
             ]}
             {...rest}
+            onBlur={(event) => {
+                onBlur?.(event);
+                resume?.flushResumeData?.();
+            }}
         />
     );
 };

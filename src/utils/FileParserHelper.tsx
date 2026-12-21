@@ -45,7 +45,7 @@ export const translateParsedTextToResume = (text) => {
             identity: { idNumber: "", idMask: true },
             contact: { Email: "", Phone: "" },
             address: { "Home Address": "", "AddressType": "Free-Standing" },
-            licensing: { Drivers: "None", DriversVisible: false, Motorcycle: "None", MotorVisible: false },
+            licensing: { Drivers: "None", Motorcycle: "None" },
             demographics: { Gender: "None", Nationality: "" },
             legal: { "Criminal Record": false, Details: "" },
             languages: []

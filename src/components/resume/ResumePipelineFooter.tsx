@@ -1,51 +1,87 @@
 import React, { ReactNode } from 'react';
 import { View, StyleSheet, TouchableOpacity } from 'react-native';
-import { Text } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { EdgeInsets } from 'react-native-safe-area-context';
+import { RESUME_PIPELINE_CHROME } from '@jobready/core';
+import { ResumePipelineStep, adjacentSteps } from './pipelineSteps';
 
-export type ResumePipelineStep = 'editor' | 'visibility' | 'formatting' | 'preview';
-
-type StepLink = {
-  label: string;
-  route: string;
-  icon?: keyof typeof MaterialCommunityIcons.glyphMap;
-};
-
-const PREVIOUS: Record<ResumePipelineStep, StepLink> = {
-  editor: { label: 'Hub', route: 'Hub', icon: 'home-outline' },
-  visibility: { label: 'Career Data', route: 'Editor', icon: 'chevron-left' },
-  formatting: { label: 'Field Visibility', route: 'FieldsSelection', icon: 'chevron-left' },
-  preview: { label: 'Formatting', route: 'Formatting', icon: 'chevron-left' },
-};
-
-const NEXT: Partial<Record<ResumePipelineStep, StepLink>> = {
-  editor: { label: 'Field Visibility', route: 'FieldsSelection' },
-  visibility: { label: 'Formatting & Layout', route: 'Formatting' },
-  formatting: { label: 'Resume Preview', route: 'Preview' },
-};
+/** Reserve this much space above the fixed pipeline footer (excluding safe area). */
+export const PIPELINE_FOOTER_BODY_CLEARANCE = 44;
 
 type ResumePipelineFooterProps = {
   step: ResumePipelineStep;
-  navigation: { navigate: (route: string) => void };
+  navigation: { navigate: (route: string, params?: object) => void };
   theme: { accent: string; bgDark: string; bgSurface: string; border: string; textPrimary: string };
   insets: EdgeInsets;
-  centerOverride?: ReactNode;
-  onTrailingPress?: () => void;
-  trailingIcon?: keyof typeof MaterialCommunityIcons.glyphMap;
+  onSettingsPress?: () => void;
+  onExportFocus?: () => void;
+  onPreviewFocus?: () => void;
+  /** On Preview step, footer export icon runs export (format chosen on preview). */
+  onExportDocument?: () => void;
+  /** Fit / fullscreen tools rendered before the settings gear (Preview step). */
+  rightTools?: ReactNode;
 };
+
+const iconBtn = (
+  enabled: boolean,
+  theme: ResumePipelineFooterProps['theme'],
+  accent: boolean,
+  name: keyof typeof MaterialCommunityIcons.glyphMap,
+  onPress: () => void,
+  label: string
+) => (
+  <TouchableOpacity
+    style={[
+      styles.footerIconBtn,
+      {
+        backgroundColor: accent && enabled ? theme.accent : theme.bgSurface,
+        borderColor: accent && enabled ? theme.accent : theme.border,
+      },
+    ]}
+    onPress={enabled ? onPress : undefined}
+    activeOpacity={0.75}
+    accessibilityLabel={label}
+    accessibilityRole="button"
+    disabled={!enabled}
+  >
+    <MaterialCommunityIcons
+      name={name}
+      size={accent ? 22 : 20}
+      color={accent && enabled ? '#fff' : theme.textPrimary}
+      style={{ opacity: enabled ? 1 : 0.4 }}
+    />
+  </TouchableOpacity>
+);
 
 export const ResumePipelineFooter: React.FC<ResumePipelineFooterProps> = ({
   step,
   navigation,
   theme,
   insets,
-  centerOverride,
-  onTrailingPress,
-  trailingIcon = 'cog-outline',
+  onSettingsPress,
+  onExportFocus,
+  onPreviewFocus,
+  onExportDocument,
+  rightTools,
 }) => {
-  const prev = PREVIOUS[step];
-  const next = NEXT[step];
+  const { prev, current, next } = adjacentSteps(step);
+
+  const goStep = (target: typeof prev) => {
+    if (!target) return;
+    if (target.id === 'export') {
+      if (step === 'preview' && onExportDocument) {
+        onExportDocument();
+        return;
+      }
+      onExportFocus?.();
+      navigation.navigate('Preview', { focusExport: true });
+      return;
+    }
+    if (target.id === 'preview') {
+      onPreviewFocus?.();
+    }
+    navigation.navigate(target.route, target.id === 'preview' ? { focusExport: false } : undefined);
+  };
 
   return (
     <View
@@ -54,49 +90,37 @@ export const ResumePipelineFooter: React.FC<ResumePipelineFooterProps> = ({
         {
           backgroundColor: theme.bgDark,
           borderColor: theme.border,
-          height: 56 + Math.max(insets.bottom, 0),
-          paddingBottom: Math.max(insets.bottom, 4),
+          height: PIPELINE_FOOTER_BODY_CLEARANCE + Math.max(insets.bottom, 0),
+          paddingBottom: Math.max(insets.bottom, 2),
         },
       ]}
     >
-      <TouchableOpacity
-        style={[styles.footerIconBtn, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
-        onPress={() => navigation.navigate(prev.route)}
-        activeOpacity={0.7}
-        accessibilityLabel={prev.label}
-        accessibilityRole="button"
-      >
-        <MaterialCommunityIcons name={prev.icon || 'chevron-left'} size={22} color={theme.textPrimary} />
-      </TouchableOpacity>
+      {iconBtn(true, theme, false, RESUME_PIPELINE_CHROME.hub, () => navigation.navigate('Hub'), 'JobReady Hub')}
 
-      {centerOverride ?? (
-        next ? (
-          <TouchableOpacity
-            style={[styles.actionBtn, { backgroundColor: theme.accent }]}
-            onPress={() => navigation.navigate(next.route)}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.actionText}>{next.label}</Text>
-            <MaterialCommunityIcons name="arrow-right" size={18} color="#fff" />
-          </TouchableOpacity>
-        ) : (
-          <View style={{ width: 120 }} />
-        )
-      )}
+      <View style={styles.centerRow}>
+        {iconBtn(
+          !!prev,
+          theme,
+          false,
+          prev?.icon || RESUME_PIPELINE_CHROME.prevFallback,
+          () => goStep(prev),
+          prev?.label || 'Previous step'
+        )}
+        {iconBtn(true, theme, true, current.icon, () => {}, current.label)}
+        {iconBtn(
+          !!next,
+          theme,
+          false,
+          next?.icon || RESUME_PIPELINE_CHROME.nextFallback,
+          () => goStep(next),
+          next?.label || 'Next step'
+        )}
+      </View>
 
-      <TouchableOpacity
-        style={[styles.footerIconBtn, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}
-        onPress={onTrailingPress ?? (() => navigation.navigate('Hub'))}
-        activeOpacity={0.7}
-        accessibilityRole="button"
-        accessibilityLabel={onTrailingPress ? 'Settings' : 'JobReady Hub'}
-      >
-        <MaterialCommunityIcons
-          name={onTrailingPress ? trailingIcon : 'home-outline'}
-          size={22}
-          color={onTrailingPress ? theme.accent : theme.textPrimary}
-        />
-      </TouchableOpacity>
+      <View style={styles.rightCluster}>
+        {rightTools}
+        {iconBtn(true, theme, false, RESUME_PIPELINE_CHROME.settings, () => onSettingsPress?.(), 'Settings')}
+      </View>
     </View>
   );
 };
@@ -110,27 +134,41 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
+    paddingHorizontal: 10,
+    paddingTop: 4,
     borderTopWidth: 1.5,
     zIndex: 100,
     elevation: 10,
   },
+  centerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  rightCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
   footerIconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  actionBtn: {
-    flexDirection: 'row',
+  footerMiniPill: {
+    minWidth: 30,
+    height: 28,
+    paddingHorizontal: 6,
+    borderRadius: 8,
+    borderWidth: 1,
     alignItems: 'center',
-    paddingHorizontal: 18,
-    paddingVertical: 8,
-    borderRadius: 20,
+    justifyContent: 'center',
   },
-  actionText: { color: '#fff', fontWeight: 'bold', fontSize: 13, marginRight: 6 },
 });
 
 export default ResumePipelineFooter;
+export type { ResumePipelineStep };

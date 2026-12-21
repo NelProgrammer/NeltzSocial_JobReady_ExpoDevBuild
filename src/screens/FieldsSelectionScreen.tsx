@@ -13,27 +13,24 @@ import {
   getResumeWorkbenchSession,
   setResumeWorkbenchSession,
 } from '../hooks/resumeWorkbenchSession';
-import ResumePipelineFooter from '../components/resume/ResumePipelineFooter';
+import ResumePipelineFooter, { PIPELINE_FOOTER_BODY_CLEARANCE } from '../components/resume/ResumePipelineFooter';
+import ResumePipelineRoadmap from '../components/resume/ResumePipelineRoadmap';
 
 type FieldsSelectionScreenProps = {
   navigation?: any;
 };
 
 const FieldsSelectionScreen: React.FC<FieldsSelectionScreenProps> = ({ navigation }) => {
-  const { resumeData, updateResumeData, uiSettings, updateUiSettings } = useContext(ResumeContext) as any;
+  const { resumeData, uiSettings, updateUiSettings } = useContext(ResumeContext) as any;
   const { theme } = useThemeContext();
   const insets = useSafeAreaInsets();
 
   const sessionSeed = getResumeWorkbenchSession(resumeData?.id);
   const [configurations, setConfigurations] = useState<ResumeConfiguration[]>(() => {
     const base = sessionSeed.configurations.length ? sessionSeed.configurations : defaultConfigurations(resumeData?.id);
-    if (base[1]?.configType === 'targeted') {
-      const vis = resumeData?.visibility && Object.keys(resumeData.visibility).length
-        ? resumeData.visibility
-        : base[1].visibility;
-      if (vis && Object.keys(vis).length) {
-        base[1] = { ...base[1], visibility: { ...vis } };
-      }
+    const overlayVis = uiSettings?.visibility_flags || uiSettings?.visibility;
+    if (base[1]?.configType === 'targeted' && overlayVis && Object.keys(overlayVis).length) {
+      base[1] = { ...base[1], visibility: { ...overlayVis } };
     }
     return base;
   });
@@ -101,12 +98,9 @@ const FieldsSelectionScreen: React.FC<FieldsSelectionScreenProps> = ({ navigatio
     } else {
       setSelectedConfigId(item.value);
       let next = configurations.find(c => c.id === item.value);
-      if (
-        next?.configType === 'targeted' &&
-        resumeData?.visibility &&
-        !Object.keys(next.visibility || {}).length
-      ) {
-        next = { ...next, visibility: resumeData.visibility };
+      const overlayVis = uiSettings?.visibility_flags || uiSettings?.visibility;
+      if (next?.configType === 'targeted' && overlayVis && !Object.keys(next.visibility || {}).length) {
+        next = { ...next, visibility: { ...overlayVis } };
         setConfigurations((prev) => prev.map((c) => (c.id === next!.id ? next! : c)));
       }
       if (next) persistCompileConfig(next);
@@ -142,9 +136,6 @@ const FieldsSelectionScreen: React.FC<FieldsSelectionScreenProps> = ({ navigatio
     if (activeConfig.visibility && activeConfig.visibility[itemId] !== undefined) {
       return activeConfig.visibility[itemId] !== false;
     }
-    if (itemObj && itemObj.visible !== undefined) {
-      return itemObj.visible !== false;
-    }
     return true;
   };
 
@@ -171,64 +162,19 @@ const FieldsSelectionScreen: React.FC<FieldsSelectionScreenProps> = ({ navigatio
     const updatedConfigs = configurations.map(c => c.id === selectedConfigId ? { ...c, visibility: newVisMap } : c);
     setConfigurations(updatedConfigs);
     persistCompileConfig({ ...activeConfig, visibility: newVisMap }, newVisMap);
-
-    // 2. Persist visibility directly into resumeData in ResumeContext
-    if (!resumeData || !updateResumeData) return;
-    const newData = JSON.parse(JSON.stringify(resumeData));
-
-    if (category === 'references' && newData.References && newData.References[index]) {
-      newData.References[index].visible = newStatus;
-    } else if (category === 'soft' && newData.skills?.Soft && newData.skills.Soft[index]) {
-      newData.skills.Soft[index].visible = newStatus;
-    } else if (category === 'tech' && newData.skills?.Tech && newData.skills.Tech[index]) {
-      newData.skills.Tech[index].visible = newStatus;
-    } else if (category === 'nonacad' && newData.skills?.NonAcadCerts && newData.skills.NonAcadCerts[index]) {
-      newData.skills.NonAcadCerts[index].visible = newStatus;
-    } else if (category === 'system' && newData.skills?.SystemsUsed && newData.skills.SystemsUsed[index]) {
-      newData.skills.SystemsUsed[index].visible = newStatus;
-    } else if (category === 'profcert' && newData.education?.professionalCertifications && newData.education.professionalCertifications[index]) {
-      newData.education.professionalCertifications[index].visible = newStatus;
-    } else if (category === 'techcert' && newData.education?.technicalCertifications && newData.education.technicalCertifications[index]) {
-      newData.education.technicalCertifications[index].visible = newStatus;
-    } else if (category === 'regcert' && newData.education?.regulatoryCertifications && newData.education.regulatoryCertifications[index]) {
-      newData.education.regulatoryCertifications[index].visible = newStatus;
-    } else if (category === 'artisanal' && newData.education?.artisanalCertifications && newData.education.artisanalCertifications[index]) {
-      newData.education.artisanalCertifications[index].visible = newStatus;
-    } else if (category === 'tertiary' && newData.education?.tertiary && newData.education.tertiary[index]) {
-      newData.education.tertiary[index].visible = newStatus;
-    } else if (category === 'experience' && newData.experience && newData.experience[index]) {
-      newData.experience[index].visible = newStatus;
-    } else if (category.startsWith('edu:') && newData.education) {
-      const keys = category.slice(4).split('.');
-      let cursor: any = newData.education;
-      for (let i = 0; i < keys.length - 1; i++) cursor = cursor?.[keys[i]];
-      const arr = cursor?.[keys[keys.length - 1]];
-      if (arr?.[index] && typeof arr[index] === 'object') arr[index].visible = newStatus;
-    } else if (category.startsWith('skill:')) {
-      const bucket = category.slice(6);
-      const bag = newData.skills || newData.Skills;
-      if (bag?.[bucket]?.[index] && typeof bag[bucket][index] === 'object') bag[bucket][index].visible = newStatus;
-    }
-
-    // Ensure personal details collections (addresses and languages) are updated in both 'personal details' and 'personal'
-    ['personal details', 'personal'].forEach(pdKey => {
-      if (newData[pdKey]) {
-        if (category === 'address' && newData[pdKey].addresses && newData[pdKey].addresses[index]) {
-          newData[pdKey].addresses[index].visible = newStatus;
-        } else if (category === 'language' && newData[pdKey].languages && newData[pdKey].languages[index]) {
-          newData[pdKey].languages[index].visible = newStatus;
-        }
-      }
-    });
-
-    // Persist full visibility map onto newData for document previewers
-    newData.visibility = newVisMap;
-
-    updateResumeData(newData);
   };
 
   return (
     <View style={[styles.container, { backgroundColor: theme.bgDark, paddingTop: Math.max(insets.top, 16) + 8 }]}>
+      <ResumePipelineRoadmap
+        activeStep="visibility"
+        theme={theme}
+        onNavigate={(id) => {
+          const routes: Record<string, string> = { editor: 'Editor', formatting: 'Formatting', preview: 'Preview' };
+          if (id === 'export') navigation.navigate('Preview', { focusExport: true });
+          else if (routes[id]) navigation.navigate(routes[id]);
+        }}
+      />
       {/* Header Banner with Configuration Switcher & Top Segmented Control */}
       <View style={[styles.headerBanner, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
         <View style={styles.headerRow}>
@@ -269,7 +215,7 @@ const FieldsSelectionScreen: React.FC<FieldsSelectionScreenProps> = ({ navigatio
         </Text>
       </View>
 
-      <View style={[styles.bodyCard, { backgroundColor: theme.bgSurface, borderColor: theme.border, marginBottom: 60 + Math.max(insets.bottom, 0) }]}>
+      <View style={[styles.bodyCard, { backgroundColor: theme.bgSurface, borderColor: theme.border, marginBottom: PIPELINE_FOOTER_BODY_CLEARANCE + Math.max(insets.bottom, 0) }]}>
         <VisibilityTab
           resumeData={resumeData}
           activeConfig={activeConfig}

@@ -1,12 +1,34 @@
 {
   "name": "Career Data Full Tab & Edge Case Verification Suite",
   "description": "Opens Resume Builder from Hub, walks all 5 Career Data tabs, and fails unless each tab's live UI text is present.",
+  "package": "com.neltzsocial.jobready.offline",
+  "skipLaunch": true,
   "steps": [
     {
-      "description": "Open Resume Builder from Hub if needed",
-      "action": "tap-text",
-      "text": "Resume Builder",
-      "delayMs": 1500
+      "description": "Clean launch (QA bootstrap → Alice)",
+      "action": "clear-app",
+      "delayMs": 800
+    },
+    {
+      "description": "Dismiss exit dialog if present",
+      "action": "dismiss-exit",
+      "delayMs": 400
+    },
+    {
+      "description": "Cold-start paint (bootstrap + Hub)",
+      "action": "wait",
+      "delayMs": 8000
+    },
+    {
+      "description": "Hub ready",
+      "action": "assert-ui",
+      "expect": ["JobReady Hub", "Resume Builder"]
+    },
+    {
+      "description": "Open Resume Builder from Hub",
+      "action": "tap-target",
+      "target": "resumebuilder",
+      "delayMs": 2000
     },
     {
       "description": "Must be on Career Data",

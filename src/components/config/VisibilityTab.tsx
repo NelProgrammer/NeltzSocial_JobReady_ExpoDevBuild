@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, ScrollView } from 'react-native';
+import { View, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { Text, Card, Switch, IconButton, Divider } from 'react-native-paper';
 import { careerForVisibility, visibilityCatalog, VisibilitySwitch } from '@jobready/core';
 
@@ -40,21 +40,22 @@ export const VisibilityTab: React.FC<VisibilityTabProps> = ({
     <ScrollView contentContainerStyle={{ padding: 10, paddingBottom: 120 }} showsVerticalScrollIndicator={false}>
       {groups.map((group) => (
         <Card key={group.id} style={[styles.card, { backgroundColor: theme.bgSurface, borderColor: theme.border }]}>
-          <Card.Title
-            title={group.title}
-            subtitle={group.note || `${group.switches.length} switch${group.switches.length === 1 ? '' : 'es'}`}
-            titleStyle={[styles.cardTitle, { color: theme.textPrimary }]}
-            subtitleStyle={[styles.cardSubtitle, { color: theme.textSecondary }]}
-            onPress={() => setExpanded((prev) => ({ ...prev, [group.id]: !prev[group.id] }))}
-            right={(props) => (
-              <IconButton
-                {...props}
-                icon={expanded[group.id] ? 'chevron-up' : 'chevron-down'}
-                iconColor={theme.textSecondary}
-                onPress={() => setExpanded((prev) => ({ ...prev, [group.id]: !prev[group.id] }))}
-              />
-            )}
-          />
+          <TouchableOpacity onPress={() => setExpanded((prev) => ({ ...prev, [group.id]: !prev[group.id] }))} accessibilityRole="button">
+            <Card.Title
+              title={group.title}
+              subtitle={group.note || `${group.switches.length} switch${group.switches.length === 1 ? '' : 'es'}`}
+              titleStyle={[styles.cardTitle, { color: theme.textPrimary }]}
+              subtitleStyle={[styles.cardSubtitle, { color: theme.textSecondary }]}
+              right={(props) => (
+                <IconButton
+                  {...props}
+                  icon={expanded[group.id] ? 'chevron-up' : 'chevron-down'}
+                  iconColor={theme.textSecondary}
+                  onPress={() => setExpanded((prev) => ({ ...prev, [group.id]: !prev[group.id] }))}
+                />
+              )}
+            />
+          </TouchableOpacity>
           {expanded[group.id] && (
             <Card.Content>
               <Divider style={{ marginBottom: 12, backgroundColor: theme.border }} />
